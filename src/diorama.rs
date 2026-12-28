@@ -94,6 +94,22 @@ impl Thing {
     }
 }
 
+/// The furniture is made for a cat of the ordinary size, the same as on the bar: this much smaller than it is modelled.
+pub const SMALL: f32 = 0.7;
+const CHEST_SMALL: f32 = 0.8;
+fn shrink(things: &mut [Thing], about: V, k: f32) {
+    for t in things {
+        t.at = about + (t.at - about) * k;
+        t.shape = match t.shape {
+            Shape::Block(h, r) => Shape::Block(h * k, r * k),
+            Shape::Post(h, r, e) => Shape::Post(h * k, r * k, e * k),
+            Shape::Ball(r) => Shape::Ball(r * k),
+            Shape::Egg(e) => Shape::Egg(e * k),
+            Shape::Stick(b, r0, r1) => Shape::Stick(b * k, r0 * k, r1 * k),
+        };
+    }
+}
+
 /// The hole in the back wall.
 const PANE: (V, f32, f32) = (V(-78.0, 152.0, -100.0), 52.0, 41.0);
 const SHELF: V = V(82.0, 142.0, -83.0);
@@ -108,107 +124,123 @@ impl Diorama {
         use Of::*;
         use Shape::*;
         let mut v: Vec<Thing> = vec![];
-        let mut put = |x: f32, y: f32, z: f32, s: Shape, of: Of| v.push(Thing::new(V(x, y, z), s, of));
-        // The box itself.
-        put(0.0, 118.0, -100.0, Block(V(300.0, 118.0, 6.0), 3.0), Wall);
-        for x in [-304.0, 304.0] {
-            put(x, 112.0, -62.0, Block(V(6.0, 124.0, 44.0), 4.0), Paint(0xf2e3c6));
+        macro_rules! put {
+            ($x:expr, $y:expr, $z:expr, $s:expr, $of:expr) => {
+                v.push(Thing::new(V($x, $y, $z), $s, $of))
+            };
         }
-        put(0.0, -20.0, -15.0, Block(V(310.0, 20.0, 92.0), 5.0), Boards);
-        put(0.0, 238.0, -100.0, Block(V(300.0, 3.5, 8.0), 3.0), Paint(0xf2e3c6));
-        put(0.0, 54.0, -92.0, Block(V(298.0, 2.4, 3.0), 1.6), Paint(0xf2e3c6));
-        put(0.0, 5.0, -92.0, Block(V(298.0, 5.0, 3.0), 1.6), Paint(0xf2e3c6));
+        // The box itself.
+        put!(0.0, 118.0, -100.0, Block(V(300.0, 118.0, 6.0), 3.0), Wall);
+        for x in [-304.0, 304.0] {
+            put!(x, 112.0, -62.0, Block(V(6.0, 124.0, 44.0), 4.0), Paint(0xf2e3c6));
+        }
+        put!(0.0, -20.0, -15.0, Block(V(310.0, 20.0, 92.0), 5.0), Boards);
+        put!(0.0, 238.0, -100.0, Block(V(300.0, 3.5, 8.0), 3.0), Paint(0xf2e3c6));
+        put!(0.0, 54.0, -92.0, Block(V(298.0, 2.4, 3.0), 1.6), Paint(0xf2e3c6));
+        put!(0.0, 5.0, -92.0, Block(V(298.0, 5.0, 3.0), 1.6), Paint(0xf2e3c6));
         // The window.
         let (w, wx, wy) = PANE;
-        put(w.0, w.1, -109.0, Block(V(wx + 6.0, wy + 6.0, 1.0), 0.0), Sky);
+        put!(w.0, w.1, -109.0, Block(V(wx + 6.0, wy + 6.0, 1.0), 0.0), Sky);
         for s in [-1.0, 1.0] {
-            put(w.0 + s * (wx + 1.0), w.1, -95.0, Block(V(4.0, wy + 5.0, 5.0), 2.0), Paint(0xfbf1dc));
-            put(w.0, w.1 + s * (wy + 1.0), -95.0, Block(V(wx + 5.0, 4.0, 5.0), 2.0), Paint(0xfbf1dc));
+            put!(w.0 + s * (wx + 1.0), w.1, -95.0, Block(V(4.0, wy + 5.0, 5.0), 2.0), Paint(0xfbf1dc));
+            put!(w.0, w.1 + s * (wy + 1.0), -95.0, Block(V(wx + 5.0, 4.0, 5.0), 2.0), Paint(0xfbf1dc));
         }
-        put(w.0, w.1, -99.0, Block(V(1.9, wy, 2.4), 1.0), Paint(0xfbf1dc));
-        put(w.0, w.1 + 6.0, -99.0, Block(V(wx, 1.9, 2.4), 1.0), Paint(0xfbf1dc));
-        put(w.0, w.1 - wy - 6.0, -86.0, Block(V(wx + 11.0, 3.0, 12.0), 2.0), Paint(0xfbf1dc));
+        put!(w.0, w.1, -99.0, Block(V(1.9, wy, 2.4), 1.0), Paint(0xfbf1dc));
+        put!(w.0, w.1 + 6.0, -99.0, Block(V(wx, 1.9, 2.4), 1.0), Paint(0xfbf1dc));
+        put!(w.0, w.1 - wy - 6.0, -86.0, Block(V(wx + 11.0, 3.0, 12.0), 2.0), Paint(0xfbf1dc));
         // Curtains: rolls of cloth side by side, held in the middle.
         for s in [-1.0f32, 1.0] {
             for i in 0..5 {
                 let k = i as f32;
                 let (top, mid) = (w.0 + s * (wx - 12.0 + k * 6.6), w.0 + s * (wx + 8.0 + k * 2.4));
-                put(top, w.1 + wy + 9.0, -88.0, Stick(V(mid - top, -52.0, 1.0), 4.4, 3.0), Cloth(0xe9785c));
-                put(mid, w.1 + wy - 43.0, -87.0, Stick(V(s * (k - 1.5) * 1.5, -44.0, 0.0), 3.0, 4.4), Cloth(0xe9785c));
+                put!(top, w.1 + wy + 9.0, -88.0, Stick(V(mid - top, -52.0, 1.0), 4.4, 3.0), Cloth(0xe9785c));
+                put!(mid, w.1 + wy - 43.0, -87.0, Stick(V(s * (k - 1.5) * 1.5, -44.0, 0.0), 3.0, 4.4), Cloth(0xe9785c));
             }
-            put(w.0 + s * (wx + 13.0), w.1 + wy - 43.0, -86.0, Block(V(9.5, 2.4, 5.6), 2.2), Cloth(0xf7c948));
+            put!(w.0 + s * (wx + 13.0), w.1 + wy - 43.0, -86.0, Block(V(9.5, 2.4, 5.6), 2.2), Cloth(0xf7c948));
         }
-        put(w.0 - wx - 32.0, w.1 + wy + 12.0, -88.0, Stick(V(wx * 2.0 + 64.0, 0.0, 0.0), 2.0, 2.0), Paint(0x8a5a33));
+        put!(w.0 - wx - 32.0, w.1 + wy + 12.0, -88.0, Stick(V(wx * 2.0 + 64.0, 0.0, 0.0), 2.0, 2.0), Paint(0x8a5a33));
         for s in [-1.0, 1.0] {
-            put(w.0 + s * (wx + 33.0), w.1 + wy + 12.0, -88.0, Ball(4.4), Paint(0x8a5a33));
+            put!(w.0 + s * (wx + 33.0), w.1 + wy + 12.0, -88.0, Ball(4.4), Paint(0x8a5a33));
         }
         // A cactus on the sill.
-        put(w.0 + 27.0, w.1 - wy + 3.0, -84.0, Post(5.0, 6.5, 1.5), Glaze(0xf4f0e6));
-        put(w.0 + 27.0, w.1 - wy + 15.0, -84.0, Egg(V(6.0, 10.0, 6.0)), Paint(0x5f9b5a));
-        put(w.0 + 32.0, w.1 - wy + 14.0, -84.0, Stick(V(5.0, 5.0, 0.0), 2.3, 2.6), Paint(0x5f9b5a));
-        put(w.0 + 27.0, w.1 - wy + 25.5, -83.0, Ball(2.3), Paint(0xf28aa0));
+        put!(w.0 + 27.0, w.1 - wy + 3.0, -84.0, Post(5.0, 6.5, 1.5), Glaze(0xf4f0e6));
+        put!(w.0 + 27.0, w.1 - wy + 15.0, -84.0, Egg(V(6.0, 10.0, 6.0)), Paint(0x5f9b5a));
+        put!(w.0 + 32.0, w.1 - wy + 14.0, -84.0, Stick(V(5.0, 5.0, 0.0), 2.3, 2.6), Paint(0x5f9b5a));
+        put!(w.0 + 27.0, w.1 - wy + 25.5, -83.0, Ball(2.3), Paint(0xf28aa0));
 
         // The shelf, with books, a lamp and a plant that hangs down.
         let s = SHELF;
-        put(s.0, s.1, s.2, Block(V(56.0, 2.8, 13.0), 1.6), Paint(0xa86f3f));
+        put!(s.0, s.1, s.2, Block(V(56.0, 2.8, 13.0), 1.6), Paint(0xa86f3f));
         for x in [-40.0, 40.0] {
-            put(s.0 + x, s.1 - 6.0, s.2 - 5.0, Block(V(2.0, 6.0, 8.0), 1.4), Paint(0x8a5a33));
+            put!(s.0 + x, s.1 - 6.0, s.2 - 5.0, Block(V(2.0, 6.0, 8.0), 1.4), Paint(0x8a5a33));
         }
         for (i, (h, c)) in [(15.0, 0xe9785c), (17.5, 0xf7c948), (13.5, 0x3f7f8c), (16.5, 0xf4efe2), (14.5, 0x7a5aa0)].into_iter().enumerate() {
-            put(s.0 - 45.0 + i as f32 * 6.6, s.1 + 2.8 + h, s.2, Block(V(3.0, h, 9.0), 1.0), Paint(c));
+            put!(s.0 - 45.0 + i as f32 * 6.6, s.1 + 2.8 + h, s.2, Block(V(3.0, h, 9.0), 1.0), Paint(c));
         }
-        put(s.0 + 2.0, s.1 + 5.0, s.2, Post(2.4, 8.0, 1.5), Paint(0x8a5a33));
-        put(s.0 + 2.0, s.1 + 17.5, s.2, Ball(11.0), Lamp);
-        put(s.0 + 38.0, s.1 + 9.5, s.2, Post(7.0, 9.0, 2.0), Glaze(0x3f7f8c));
+        put!(s.0 + 2.0, s.1 + 5.0, s.2, Post(2.4, 8.0, 1.5), Paint(0x8a5a33));
+        put!(s.0 + 2.0, s.1 + 17.5, s.2, Ball(11.0), Lamp);
+        put!(s.0 + 38.0, s.1 + 9.5, s.2, Post(7.0, 9.0, 2.0), Glaze(0x3f7f8c));
         for (x, y, z) in
             [(0.0, 0.0, 0.0), (-6.0, 1.0, 5.0), (6.0, 1.0, 4.0), (10.0, -6.0, 7.0), (12.0, -15.0, 8.0), (13.5, -24.0, 8.0), (-9.0, -5.0, 8.0), (-10.5, -14.0, 9.0), (2.0, 5.0, 2.0), (13.0, -32.0, 8.0)]
         {
-            put(s.0 + 38.0 + x, s.1 + 18.0 + y, s.2 + z, Egg(V(5.2, 4.2, 3.6)), Paint(0x6fae62));
+            put!(s.0 + 38.0 + x, s.1 + 18.0 + y, s.2 + z, Egg(V(5.2, 4.2, 3.6)), Paint(0x6fae62));
         }
         // A portrait of somebody's paw.
-        put(192.0, 168.0, -92.0, Block(V(24.0, 21.0, 2.4), 1.6), Paint(0x8a5a33));
-        put(192.0, 168.0, -90.4, Block(V(20.0, 17.0, 1.6), 0.6), Print);
+        put!(192.0, 168.0, -92.0, Block(V(24.0, 21.0, 2.4), 1.6), Paint(0x8a5a33));
+        put!(192.0, 168.0, -90.4, Block(V(20.0, 17.0, 1.6), 0.6), Print);
 
         // A plant in the corner.
         let mut leaves: Vec<Thing> = vec![];
-        put(-266.0, 13.0, -66.0, Post(13.0, 16.0, 3.0), Glaze(0xf4f0e6));
-        put(-266.0, 25.0, -66.0, Post(2.4, 17.6, 2.0), Glaze(0xf4f0e6));
+        put!(-266.0, 13.0, -66.0, Post(13.0, 16.0, 3.0), Glaze(0xf4f0e6));
+        put!(-266.0, 25.0, -66.0, Post(2.4, 17.6, 2.0), Glaze(0xf4f0e6));
         for (i, (x, y)) in [(-14.0, 58.0), (-4.0, 74.0), (9.0, 66.0), (19.0, 46.0), (-22.0, 38.0), (4.0, 50.0)].into_iter().enumerate() {
             let z = [2.0, -6.0, -2.0, 4.0, 5.0, 10.0][i];
-            put(-266.0, 24.0, -66.0, Stick(V(x, y - 14.0, z), 1.3, 0.9), Paint(0x4f8a4c));
+            put!(-266.0, 24.0, -66.0, Stick(V(x, y - 14.0, z), 1.3, 0.9), Paint(0x4f8a4c));
             leaves.push(Thing { lean: (x / y).atan(), ..Thing::new(V(-266.0 + x, 24.0 + y - 6.0, -66.0 + z), Egg(V(8.0, 17.0, 3.2)), Paint(if i % 2 == 0 { 0x5f9b5a } else { 0x79b46a })) });
         }
 
         // Where to lie: a fat round cushion.
-        put(-212.0, 8.0, 0.0, Post(8.2, 52.0, 7.6), Cushion);
-        put(-212.0, 1.8, 0.0, Post(1.8, 54.0, 1.8), Cloth(0xfbf1dc));
+        let from = v.len();
+        put!(-212.0, 8.0, 0.0, Post(8.2, 52.0, 7.6), Cushion);
+        put!(-212.0, 1.8, 0.0, Post(1.8, 54.0, 1.8), Cloth(0xfbf1dc));
+        shrink(&mut v[from..], V(-212.0, 0.0, 0.0), SMALL);
         // Where to eat.
-        put(-122.0, 4.6, -48.0, Post(4.6, 15.0, 3.0), Glaze(0xf4f0e6));
-        put(-122.0, 7.6, -48.0, Post(1.8, 12.0, 1.4), Paint(0xa4622f));
+        let from = v.len();
+        put!(-111.0, 4.6, -4.0, Post(4.6, 15.0, 3.0), Glaze(0xf4f0e6));
+        put!(-111.0, 7.6, -4.0, Post(1.8, 12.0, 1.4), Paint(0xa4622f));
+        shrink(&mut v[from..], V(-111.0, 0.0, -4.0), SMALL);
         // The rug.
-        put(-22.0, 0.6, 6.0, Post(1.4, 64.0, 1.3), Rug);
+        put!(-22.0, 0.6, 6.0, Post(1.4, 64.0, 1.3), Rug);
 
         // Where to climb.
-        put(216.0, 3.6, -4.0, Block(V(80.0, 3.6, 42.0), 3.4), Cloth(0x3f7f8c));
-        put(180.0, 30.0, -2.0, Post(26.0, 8.4, 1.0), Rope);
-        put(256.0, 60.0, -6.0, Post(56.0, 9.0, 1.0), Rope);
-        put(180.0, 56.8, 0.0, Post(5.0, 39.0, 4.6), Cloth(0x3f7f8c));
-        put(254.0, 116.8, 0.0, Post(5.0, 41.0, 4.6), Cloth(0x3f7f8c));
-        put(222.0, 112.0, 12.0, Stick(V(0.0, -27.0, 0.0), 0.7, 0.7), Paint(0xf4efe2));
-        put(222.0, 80.0, 12.0, Ball(7.0), Cloth(0xf7c948));
+        let from = v.len();
+        put!(216.0, 3.6, -4.0, Block(V(80.0, 3.6, 42.0), 3.4), Cloth(0x3f7f8c));
+        put!(180.0, 30.0, -2.0, Post(26.0, 8.4, 1.0), Rope);
+        put!(256.0, 60.0, -6.0, Post(56.0, 9.0, 1.0), Rope);
+        put!(180.0, 56.8, 0.0, Post(5.0, 39.0, 4.6), Cloth(0x3f7f8c));
+        put!(254.0, 116.8, 0.0, Post(5.0, 41.0, 4.6), Cloth(0x3f7f8c));
+        put!(222.0, 112.0, 12.0, Stick(V(0.0, -9.0, 0.0), 0.7, 0.7), Paint(0xf4efe2));
+        put!(222.0, 97.0, 12.0, Ball(7.0), Cloth(0xf7c948));
+
+        shrink(&mut v[from..], V(250.0, 0.0, -4.0), SMALL);
 
         // The chest of toys, open, with what looks out of it.
+        let from = v.len();
+        let plant = leaves.len();
         for (x, z, hx, hz) in [(0.0, 18.0, 36.0, 3.0), (0.0, -18.0, 36.0, 3.0), (-33.0, 0.0, 3.0, 20.0), (33.0, 0.0, 3.0, 20.0)] {
-            put(70.0 + x, 17.0, -62.0 + z, Block(V(hx, 17.0, hz), 1.8), Chest);
+            put!(70.0 + x, 17.0, -62.0 + z, Block(V(hx, 17.0, hz), 1.8), Chest);
         }
-        put(70.0, 8.0, -62.0, Block(V(33.0, 7.0, 18.0), 0.5), Paint(0x7a3424));
-        put(54.0, 32.0, -60.0, Ball(12.5), Cloth(0xf7c948));
-        put(76.0, 30.0, -58.0, Egg(V(9.0, 9.0, 7.0)), Cloth(0x9a9aa8));
-        put(70.0, 38.0, -57.0, Ball(4.2), Cloth(0xb7b7c4));
-        put(83.0, 38.0, -57.0, Ball(4.2), Cloth(0xb7b7c4));
-        put(92.0, 22.0, -64.0, Stick(V(15.0, 46.0, 0.0), 1.2, 1.0), Paint(0x8a5a33));
+        put!(70.0, 8.0, -62.0, Block(V(33.0, 7.0, 18.0), 0.5), Paint(0x7a3424));
+        put!(54.0, 32.0, -60.0, Ball(12.5), Cloth(0xf7c948));
+        put!(76.0, 30.0, -58.0, Egg(V(9.0, 9.0, 7.0)), Cloth(0x9a9aa8));
+        put!(70.0, 38.0, -57.0, Ball(4.2), Cloth(0xb7b7c4));
+        put!(83.0, 38.0, -57.0, Ball(4.2), Cloth(0xb7b7c4));
+        put!(92.0, 22.0, -64.0, Stick(V(15.0, 46.0, 0.0), 1.2, 1.0), Paint(0x8a5a33));
         for (x, y, c) in [(-4.0, 6.0, 0xf28aa0), (4.0, 8.0, 0x6fc1c9), (10.0, 3.0, 0xf7c948)] {
             leaves.push(Thing { lean: x * 0.06, ..Thing::new(V(107.0 + x, 70.0 + y, -64.0), Egg(V(3.6, 10.0, 2.4)), Cloth(c)) });
+        }
+        for t in [&mut v[from..], &mut leaves[plant..]] {
+            shrink(t, V(70.0, 0.0, -62.0), CHEST_SMALL);
         }
         v.append(&mut leaves);
         Diorama { all: v.into_iter().map(|t| (t, t.reach())).collect(), night }
@@ -327,10 +359,10 @@ impl Diorama {
             }
             Of::Chest => {
                 let front = t.at.2 > -50.0 && n.2 > 0.5;
-                let x = p.0 - 70.0;
+                let (x, y) = ((p.0 - 70.0) / CHEST_SMALL, p.1 / CHEST_SMALL);
                 let c = rgb(0xdc5f45);
-                let rim = (p.1 > 29.5) as u8 as f32;
-                let paw = if front { print(x / 7.0, (p.1 - 15.0) / 7.0, 0.08) } else { 0.0 };
+                let rim = (y > 29.5) as u8 as f32;
+                let paw = if front { print(x / 7.0, (y - 15.0) / 7.0, 0.08) } else { 0.0 };
                 (blend(blend(c, rgb(0xf7c948), rim), rgb(0xfbf1dc), paw), 0.2, 0.0)
             }
             Of::Print => (blend(rgb(0xfbf1dc), rgb(0xe9785c), print(q.0 / 9.0, (q.1 + 1.0) / 9.0, 0.06)), 0.1, 0.0),

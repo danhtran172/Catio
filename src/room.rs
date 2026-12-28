@@ -48,6 +48,7 @@ pub enum Do {
     Right(bool),
     Mood(Mood),
     Hunts(bool),
+    Guests(bool),
     Autostart(bool),
     Plug(bool),
     Lang(Lang),
@@ -66,10 +67,10 @@ const DARK: Colours = Colours { card: 0x2b2624, line: 0x463d38, text: 0xf7efe3, 
 const YARN: u32 = 0xf0b62f;
 
 /// Where cats can stand, from left to right in units of the room, and how high it is there.
-const GROUND: [(f32, f32, f32); 6] = [(-308.0, -260.0, 0.0), (-260.0, -164.0, 16.0), (-164.0, 144.0, 0.0), (144.0, 214.0, 61.8), (214.0, 293.0, 121.8), (293.0, 308.0, 0.0)];
+const GROUND: [(f32, f32, f32); 6] = [(-308.0, -246.0, 0.0), (-246.0, -178.0, 11.2), (-178.0, 183.0, 0.0), (183.0, 225.0, 43.3), (225.0, 280.0, 85.3), (280.0, 308.0, 0.0)];
 const BED: f32 = -212.0;
 /// The chest of toys in the picture.
-const CHEST: Box2 = bx(34.0 - LEFT, TOP - 62.0, 72.0, 76.0);
+const CHEST: Box2 = bx(40.0 - LEFT, TOP - 52.0, 60.0, 64.0);
 
 pub fn vi(c: &Config) -> bool {
     c.lang.map_or_else(sys::vietnamese, |l| l == Lang::Vi)
@@ -139,7 +140,6 @@ pub struct Room {
     /// 0 is inside the bar, 1 stands on it.
     grown: f32,
     sinking: bool,
-    pub closing: bool,
     pub tab: Option<Tab>,
     toy: Option<Toy>,
     /// The place the keyboard is at.
@@ -161,7 +161,6 @@ impl Room {
             art: None,
             grown: 0.0,
             sinking: false,
-            closing: false,
             tab: None,
             toy: None,
             focus: None,
@@ -209,14 +208,13 @@ impl Room {
         self.sinking || self.grown < 1.0
     }
     pub fn close(&mut self) {
-        (self.closing, self.tab, self.toy, self.dirty) = (true, None, None, true);
+        (self.sinking, self.tab, self.toy, self.dirty) = (true, None, None, true);
     }
-    /// The cat is out.
-    pub fn sink(&mut self) {
-        self.sinking = true;
+    pub fn closing(&self) -> bool {
+        self.sinking
     }
     pub fn stay(&mut self) {
-        (self.closing, self.sinking) = (false, false);
+        self.sinking = false;
     }
     /// A new screen, another size of its parts, or the other corner.
     pub fn settle(&mut self, w: &World, cfg: &Config) {
@@ -238,12 +236,12 @@ impl Room {
         let p = self.place;
         let (x, y) = (|u: f32| p.left + (u - LEFT) * p.k, |up: f32| p.base - (HIGH - TOP + up * ABOVE.cos()) * p.k);
         let ground = GROUND.map(|(a, b, up)| Island { x0: x(a), x1: x(b), top: y(up) });
-        w.furnish(Den { x0: x(GROUND[0].0), x1: x(GROUND[5].1), bed: x(BED), open: !self.closing }, &ground);
+        w.furnish(Den { x0: x(GROUND[0].0), x1: x(GROUND[5].1), bed: x(BED), post: x(195.0), bowl: x(-122.0), pane: x(-78.0), chest: x(70.0), bob: x(225.5) }, &ground);
     }
     /// Where a toy leaves the chest.
     pub fn chest(&self) -> (f32, f32) {
         let p = self.place;
-        (p.left + (70.0 - LEFT) * p.k, p.base - (HIGH - TOP + 62.0) * p.k)
+        (p.left + (70.0 - LEFT) * p.k, p.base - (HIGH - TOP + 50.0) * p.k)
     }
 
     // Input.
@@ -389,7 +387,7 @@ impl Room {
             let ease = if self.sinking { t * t } else { 1.0 - (1.0 - t).powi(3) * (1.0 - 1.9 * t) };
             let down = ((1.0 - ease) * h as f32).round() as i32;
             self.wall.spots.clear();
-            let ready = self.stands() && !self.closing;
+            let ready = self.stands();
             let focus = self.focus;
             let (tab, toy) = (self.tab, self.toy);
             let Room { wall, art, .. } = self;
@@ -422,7 +420,7 @@ impl Room {
                 });
             })?;
         }
-        match self.tab.filter(|_| self.stands() && !self.closing) {
+        match self.tab.filter(|_| self.stands()) {
             Some(t) => self.menu(t, cfg, vi),
             None => {
                 self.card.layer.hide();
@@ -437,7 +435,7 @@ impl Room {
         let (wide, high) = match tab {
             Tab::Breeds => (500.0, 208.0),
             Tab::Toys => (456.0, 118.0),
-            Tab::Settings => (608.0, 186.0),
+            Tab::Settings => (608.0, if self.pluggable { 206.0 } else { 186.0 }),
         };
         let c = if dark { &DARK } else { &LIGHT };
         self.card.spots.clear();
@@ -471,7 +469,7 @@ impl Room {
     pub fn draw(dir: &str) -> Result<()> {
         let studio = Studio::new()?;
         let mut cfg = Config::default();
-        let mut room = Room::new(&studio, w!("Static"), &sys::look(0, 0), &cfg)?;
+        let mut room = Room::new(&studio, w!("Static"), &sys::look(), &cfg)?;
         for (tab, name) in [(Tab::Breeds, "breeds"), (Tab::Toys, "toys"), (Tab::Settings, "settings")] {
             for (vi, dark) in [(true, false), (false, true)] {
                 (cfg.breed, room.toy, room.pluggable) = (3, Some(Toy::Mouse), true);
@@ -568,6 +566,7 @@ impl Room {
         }
         let mut switches = vec![
             (t("Hunts the pointer", "Rình con trỏ chuột"), "", cfg.hunts, Do::Hunts(!cfg.hunts)),
+            (t("Visitors drop by", "Khách ghé bất ngờ"), "", cfg.guests, Do::Guests(!cfg.guests)),
             (t("Start with Windows", "Mở cùng Windows"), "", self.autostart, Do::Autostart(!self.autostart)),
         ];
         if self.pluggable {

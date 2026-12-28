@@ -16,6 +16,8 @@ pub struct Config {
     pub right: bool,
     pub mood: Mood,
     pub hunts: bool,
+    /// Now and then somebody drops by.
+    pub guests: bool,
     /// `None` is the language of Windows.
     pub lang: Option<Lang>,
     /// The window with the breeds has been shown once.
@@ -25,7 +27,7 @@ pub const SIZES: [u32; 3] = [32, 40, 54];
 
 impl Default for Config {
     fn default() -> Config {
-        Config { breed: 0, size: SIZES[1], right: true, mood: Mood::Normal, hunts: true, lang: None, met: false }
+        Config { breed: 0, size: SIZES[1], right: true, mood: Mood::Normal, hunts: true, guests: true, lang: None, met: false }
     }
 }
 
@@ -48,6 +50,7 @@ impl Config {
                 "corner" => c.right = v != "left",
                 "mood" => c.mood = MOODS.iter().find(|m| m.0 == v).map_or(c.mood, |m| m.1),
                 "hunts" => c.hunts = v != "no",
+                "visitors" => c.guests = v != "no",
                 "language" => c.lang = [("en", Lang::En), ("vi", Lang::Vi)].iter().find(|l| l.0 == v).map(|l| l.1),
                 "met" => c.met = v == "yes",
                 _ => {}
@@ -58,12 +61,13 @@ impl Config {
     pub fn write(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         format!(
-            "breed = {}\nsize = {}\ncorner = {}\nmood = {}\nhunts = {}\nlanguage = {}\nmet = {}\n",
+            "breed = {}\nsize = {}\ncorner = {}\nmood = {}\nhunts = {}\nvisitors = {}\nlanguage = {}\nmet = {}\n",
             breed::BREEDS[self.breed].id,
             self.size,
             if self.right { "right" } else { "left" },
             MOODS.iter().find(|m| m.1 == self.mood).map_or("normal", |m| m.0),
             yes(self.hunts),
+            yes(self.guests),
             self.lang.map_or("auto", |l| if l == Lang::Vi { "vi" } else { "en" }),
             yes(self.met)
         )
@@ -86,7 +90,7 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read() {
-        let c = Config { breed: 4, size: 54, right: false, mood: Mood::Lively, hunts: false, lang: Some(Lang::Vi), met: true };
+        let c = Config { breed: 4, size: 54, right: false, mood: Mood::Lively, hunts: false, guests: false, lang: Some(Lang::Vi), met: true };
         assert_eq!(Config::parse(&c.write()), c);
         assert_eq!(Config::parse(&Config::default().write()), Config::default());
     }

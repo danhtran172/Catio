@@ -9,6 +9,11 @@ use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Is Alt held down?
+pub fn alt() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
 pub fn pointer() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
@@ -80,16 +85,29 @@ fn boxes(h: HWND) -> Vec<Rect> {
 }
 
 /// The screen at this point, and what there is to stand on.
-pub fn look(x: i32, y: i32) -> World {
+/// The main screen and its bar. With more screens the others are left alone.
+pub fn look() -> World {
     unsafe {
-        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(mon, &mut info);
         let m = info.rcMonitor;
+        crate::layer::stay_in(m);
         let (mut dpi, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
         let k = dpi as f32 / 96.0;
-        let mut w = World { left: m.left as f32, right: m.right as f32, top: m.top as f32, floor: m.bottom as f32, islands: vec![], k, covered: covered(&m), den: None };
+        let mut w = World {
+            left: m.left as f32,
+            right: m.right as f32,
+            top: m.top as f32,
+            floor: m.bottom as f32,
+            base: m.bottom as f32,
+            bottom: m.bottom as f32,
+            islands: vec![],
+            k,
+            covered: covered(&m),
+            den: None,
+        };
         let here = |h: &HWND| IsWindowVisible(*h).as_bool() && MonitorFromWindow(*h, MONITOR_DEFAULTTONULL) == mon;
 
         // The taskbar of Windows, if it is there and not away by itself.
@@ -115,7 +133,7 @@ pub fn look(x: i32, y: i32) -> World {
             } else if let Some(low) = v.iter().filter(|b| b.1 <= m.top + (10.0 * k) as i32 && b.3 > m.top + least).map(|b| b.3).max() {
                 // The bar is at the top. There is no room above it, so the cat walks along its lower side.
                 let low = v.iter().filter(|b| b.1 <= low && b.3 - m.top < (90.0 * k) as i32).map(|b| b.3).max().unwrap_or(low);
-                w.floor = low as f32;
+                (w.floor, w.base) = (low as f32, low as f32);
             }
         }
         w

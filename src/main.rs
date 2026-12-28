@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod antics;
 mod app;
 mod breed;
 mod cat;
 mod config;
 mod diorama;
+mod guests;
 mod layer;
 mod life;
 mod pen;
@@ -11,6 +13,7 @@ mod plug;
 mod pose;
 mod room;
 mod sheet;
+mod skits;
 mod solid;
 mod sys;
 mod toys;
@@ -25,6 +28,8 @@ const HELP: &str = "purrch [option]
   (nothing)      let the cat out and open its playroom
   --settings     the same
   --quit         call the cat in
+  --sleep        to sleep, until somebody wakes it; --visit somebody drops by;
+                 --stroll a walk in front of the bar
   --plug         tell Smooth about it, as an add-on; --unplug takes that back
   --plugin       how Smooth starts it: no tray icon, and it ends with Smooth
   --quiet        only the cat, without its room
@@ -62,6 +67,10 @@ fn main() {
         }
         "--quit" => {
             app::call(app::QUIT);
+            Ok(())
+        }
+        "--sleep" | "--visit" | "--stroll" => {
+            app::call([app::SLEEP, app::VISIT, app::STROLL][["--sleep", "--visit", "--stroll"].iter().position(|a| *a == first).unwrap()]);
             Ok(())
         }
         "--plug" | "--unplug" => plug::plug(first == "--plug").map_err(|e| Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())),

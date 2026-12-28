@@ -63,39 +63,30 @@ pub fn picture(png: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     }
 }
 
-const SHOWN: [(Act, f32, f32); 22] = [
-    (Act::Stand, 0.0, 0.0),
-    (Act::Walk, 0.3, 0.1),
-    (Act::Run, 0.2, 0.05),
-    (Act::Run, 0.2, 0.55),
-    (Act::Sit, 0.0, 0.0),
-    (Act::Groom, 0.4, 0.0),
-    (Act::Loaf, 0.0, 0.0),
-    (Act::Sleep, 0.0, 0.0),
-    (Act::Stretch, 1.0, 0.0),
-    (Act::Crouch, 0.2, 0.0),
-    (Act::Jump, 0.2, 0.0),
-    (Act::Fall, 0.2, 0.0),
-    (Act::Land, 0.0, 0.0),
-    (Act::Dangle, 0.3, 0.0),
-    (Act::Flat, 0.3, 0.0),
-    (Act::Wave, 0.2, 0.0),
-    (Act::Cheer, 0.2, 0.0),
-    (Act::Swipe, 0.08, 0.0),
-    (Act::Meow, 0.2, 0.0),
-    (Act::Purr, 0.4, 0.0),
-    (Act::Peek, 0.0, 0.0),
-    (Act::Eat, 0.2, 0.0),
-];
+/// The moment that shows best what an act is about: seconds and steps.
+fn moment(a: Act) -> (f32, f32) {
+    match a {
+        Act::Yawn => (1.1, 0.0),
+        Act::Blink | Act::Stretch | Act::Flop => (1.2, 0.0),
+        Act::Sneeze => (0.95, 0.0),
+        Act::Startle => (0.2, 0.0),
+        Act::Pounce => (0.8, 0.0),
+        Act::Swipe => (0.08, 0.0),
+        Act::Five | Act::Shy => (1.0, 0.0),
+        Act::Run | Act::Hop => (0.2, 0.2),
+        _ => (0.4, 0.1),
+    }
+}
 
 /// Everything one breed can do.
 pub fn poses(path: &str, breed: usize) -> Result<()> {
-    let (w, h) = (8.0 * 130.0, 3.0 * 140.0);
+    let (w, h) = (10.0 * 130.0, Act::ALL.len().div_ceil(10) as f32 * 140.0);
     png(path, (w * 1.5) as u32, (h * 1.5) as u32, 1.5, Some(0xe9e9e9), |pen| {
-        for (i, (act, t, stride)) in SHOWN.iter().enumerate() {
-            let (x, y) = ((i % 8) as f32 * 130.0 + 65.0, (i / 8) as f32 * 140.0 + 118.0);
+        for (i, act) in Act::ALL.iter().enumerate() {
+            let (t, stride) = moment(*act);
+            let (x, y) = ((i % 10) as f32 * 130.0 + 65.0, (i / 10) as f32 * 140.0 + 118.0);
             pen.at(x, y, 1.0, |pen| {
-                let l = Look { breed: &BREEDS[breed], pose: pose(*act, *t, *stride), t: *t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, keep: false };
+                let l = Look { breed: &BREEDS[breed], pose: pose(*act, t, stride), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, keep: false };
                 cat::paint(pen, &l);
                 match act {
                     Act::Sleep => cat::bit(pen, cat::Bit::Z, (30.0, -48.0), 9.0, 0.3),
@@ -105,6 +96,78 @@ pub fn poses(path: &str, breed: usize) -> Result<()> {
                 }
             });
             pen.text(&format!("{act:?}"), bx(x - 60.0, y + 3.0, 120.0, 16.0), "Segoe UI", 9.0, 400, Align::Center, ink(0x555555));
+        }
+    })
+}
+
+/// Twelve moments of each act from the `from`th on, one row each.
+fn film(path: &str, breed: usize, from: usize) -> Result<()> {
+    let acts = &Act::ALL[from..(from + 12).min(Act::ALL.len())];
+    png(path, 1560, acts.len() as u32 * 130, 1.0, Some(0xe9e9e9), |pen| {
+        for (i, act) in acts.iter().enumerate() {
+            for k in 0..12 {
+                let t = k as f32 * 0.16;
+                let (x, y) = (k as f32 * 130.0 + 65.0, i as f32 * 130.0 + 108.0);
+                pen.at(x, y, 1.0, |pen| cat::paint(pen, &Look { breed: &BREEDS[breed], pose: pose(*act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, keep: false }));
+            }
+            pen.text(&format!("{act:?}"), bx(4.0, i as f32 * 130.0 + 2.0, 120.0, 16.0), "Segoe UI", 10.0, 600, Align::Center, ink(0x555555));
+        }
+    })
+}
+
+/// One stride of every gait. The marks on the ground stand still while the cat goes on: a paw that stands has to stay on its mark.
+fn gaits(path: &str, breed: usize) -> Result<()> {
+    use crate::skits::Gait;
+    png(path, 1800, 800, 1.0, Some(0xe9e9e9), |pen| {
+        for (i, g) in Gait::ALL.into_iter().enumerate() {
+            let (_, stride) = g.speed();
+            for k in 0..10 {
+                let (at, y) = (k as f32 / 10.0, i as f32 * 160.0 + 140.0);
+                let x = k as f32 * 180.0 + 90.0;
+                let z = 1.35;
+                pen.at(x, y, z, |pen| {
+                    for m in -3..8 {
+                        let m = m as f32 * 20.0 - at * stride;
+                        if m.abs() < 60.0 {
+                            pen.line(&[(m, 6.0), (m, 9.0)], 1.0, ink(0x777777));
+                        }
+                    }
+                    cat::paint(pen, &Look { breed: &BREEDS[breed], pose: pose(g.act(), 1.0, at), t: at, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, keep: false })
+                });
+            }
+            pen.text(&format!("{g:?}"), bx(4.0, i as f32 * 160.0 + 4.0, 80.0, 16.0), "Segoe UI", 11.0, 600, Align::Center, ink(0x555555));
+        }
+    })
+}
+
+/// Everybody who may drop by, at a few moments.
+fn guests(path: &str) -> Result<()> {
+    use crate::guests::{paint, Guest, Kind};
+    let w = crate::world::sample();
+    let mut dice = crate::life::Dice::new(3);
+    png(path, 1200, 960, 1.0, Some(0xe9e9e9), |pen| {
+        for (i, kind) in Kind::ALL.into_iter().enumerate() {
+            let mut g = Guest::new(kind, 900.0, &w, 1.0, &mut dice);
+            for k in 0..6 {
+                for _ in 0..42 {
+                    g.step(1.0 / 60.0, &w.grounds(), (900.0, 1080.0), false, 1.0, &mut dice);
+                }
+                let zoom = if kind == Kind::Bubbles { 0.75 } else { 2.4 };
+                let down = if kind.flies() { 80.0 } else { 120.0 };
+                pen.at(k as f32 * 200.0 + 100.0, i as f32 * 160.0 + down, zoom, |pen| paint(pen, &g, 1.0, g.age));
+            }
+        }
+    })
+}
+
+/// Cats without anything behind them, to be laid over a picture of the room.
+fn props(path: &str, zoom: f32) -> Result<()> {
+    let acts = [Act::Claw, Act::Eat, Act::Box, Act::Dig, Act::LookUp, Act::Drink, Act::Shy];
+    png(path, acts.len() as u32 * 200, 200, 1.0, None, |pen| {
+        for (i, act) in acts.into_iter().enumerate() {
+            pen.at(i as f32 * 200.0 + 100.0, 170.0, zoom, |pen| {
+                cat::paint(pen, &Look { breed: &BREEDS[1], pose: pose(act, 0.5, 0.0), t: 0.5, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, keep: false })
+            });
         }
     })
 }
@@ -191,6 +254,23 @@ fn close(path: &str) -> Result<()> {
     })
 }
 
+/// All around it, and close to its face.
+fn model(path: &str, breeds: [usize; 3]) -> Result<()> {
+    png(path, 1500, 1080, 1.0, Some(0x93c2b4), |pen| {
+        for (row, b) in breeds.into_iter().enumerate() {
+            let base = 345.0 + row as f32 * 360.0;
+            let cat = |x: f32, y: f32, k: f32, act: Act, spin: f32| {
+                pen.at(x, y, k, |pen| cat::paint(pen, &Look { breed: &BREEDS[b], pose: pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin, shadow: 1.0, behind: false, keep: false }));
+            };
+            for (i, (act, spin)) in [(Act::Stand, 0.0), (Act::Stand, 0.95), (Act::Stand, -0.56), (Act::Stand, -2.3), (Act::Sit, 0.0), (Act::Sit, -1.0)].into_iter().enumerate() {
+                cat(100.0 + (i % 3) as f32 * 195.0, base - 185.0 + (i / 3) as f32 * 175.0, 1.7, act, spin);
+            }
+            cat(800.0, base - 5.0, 3.7, Act::Sit, 0.0);
+            cat(1190.0, base - 5.0, 3.7, Act::Stand, 0.0);
+        }
+    })
+}
+
 /// The cat as it is on the bar, and below it as it is in the room: the same one, whatever its size.
 fn sizes(path: &str) -> Result<()> {
     png(path, 640, 170, 1.0, Some(0x93c2b4), |pen| {
@@ -209,9 +289,18 @@ pub fn all(dir: &str) -> Result<()> {
     sizes(&format!("{dir}/sizes.png"))?;
     crate::room::Room::draw(dir)?;
     close(&format!("{dir}/close.png"))?;
+    for (i, b) in [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]].into_iter().enumerate() {
+        model(&format!("{dir}/model-{i}.png"), b)?;
+    }
     poses(&format!("{dir}/poses.png"), 0)?;
     poses(&format!("{dir}/poses-orange.png"), 1)?;
+    gaits(&format!("{dir}/gaits.png"), 1)?;
+    guests(&format!("{dir}/guests.png"))?;
+    props(&format!("{dir}/props.png"), 1.0)?;
     breeds(&format!("{dir}/breeds.png"), Act::Stand)?;
+    for i in 0..Act::ALL.len().div_ceil(12) {
+        film(&format!("{dir}/film-{i}.png"), 1, i * 12)?;
+    }
     turning(&format!("{dir}/turning.png"), 0)?;
     icon(dir)
 }

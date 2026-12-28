@@ -2,6 +2,7 @@
 use crate::breed::BREEDS;
 use crate::cat::{self, Look};
 use crate::config::Config;
+use crate::guests::{self, Kind};
 use crate::layer::Layer;
 use crate::life::{Cat, Event, Habits, Sense};
 use crate::pen::Studio;
@@ -39,6 +40,9 @@ enum Ev {
 pub const SETTINGS: usize = 1;
 pub const QUIT: usize = 2;
 pub const PLUGIN: usize = 3;
+pub const SLEEP: usize = 4;
+pub const VISIT: usize = 5;
+pub const STROLL: usize = 6;
 
 const TRAY: u32 = WM_APP + 1;
 const HOST: PCWSTR = w!("PurrchHost");
@@ -147,8 +151,8 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
     None,
-    /// Pressed there, not yet moved.
-    Cat(i32, i32),
+    /// Pressed there, not yet moved. With Alt it is a lullaby.
+    Cat(i32, i32, bool),
     Carry,
     Ball,
 }
@@ -160,6 +164,10 @@ pub struct App {
     cat: Cat,
     layer: Layer,
     yarn: Layer,
+    /// Whoever drops by. Clicks go through them.
+    visitor: Layer,
+    /// When the cat was painted last.
+    drawn: Instant,
     host: HWND,
     room: Option<Room>,
     /// Smooth started it, and it ends with Smooth.
@@ -172,16 +180,10 @@ pub struct App {
     alone: Option<Instant>,
     /// Which way the thread of the yarn lies.
     pull: f32,
-    /// How large the cat is: 1 on the bar, more in the room, where there is space.
-    zoom: f32,
-    /// Since when the room has been closing.
-    closed: Option<Instant>,
     /// The cat says goodbye, and then the program ends.
     leaving: Option<Instant>,
     quit: bool,
 }
-/// The cat in the room compared to the one on the bar.
-const CLOSE_UP: f32 = 1.5;
 
 const COMMAND_YARN: usize = 1;
 const COMMAND_OUT: usize = 2;
@@ -189,27 +191,26 @@ const COMMAND_HOME: usize = 3;
 const COMMAND_NAP: usize = 4;
 const COMMAND_SETTINGS: usize = 5;
 const COMMAND_QUIT: usize = 6;
+const COMMAND_GUEST: usize = 7;
 const COMMAND_BREED: usize = 100;
 
 impl App {
     fn new(plugin: bool) -> Result<App> {
         let studio = Studio::new()?;
         let cfg = Config::load();
-        let (px, py) = unsafe {
-            let m = windows::Win32::Graphics::Gdi::MonitorFromPoint(POINT::default(), windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTOPRIMARY);
-            let mut i = windows::Win32::Graphics::Gdi::MONITORINFO { cbSize: size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32, ..Default::default() };
-            let _ = windows::Win32::Graphics::Gdi::GetMonitorInfoW(m, &mut i);
-            (i.rcMonitor.left + 10, i.rcMonitor.bottom - 10)
-        };
-        let world = sys::look(px, py);
+        let world = sys::look();
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
         let cat = Cat::new(&world, &habits(&cfg, &world), seed);
         let host = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, HOST, w!("Purrch"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)? };
         let yarn = Layer::new(&studio, CAT, w!("Yarn"))?;
+        let mut visitor = Layer::new(&studio, CAT, w!("Visitor"))?;
+        visitor.let_through(true);
         let now = Instant::now();
         let mut a = App {
             layer: Layer::new(&studio, CAT, w!("Purrch"))?,
             yarn,
+            visitor,
+            drawn: Instant::now(),
             studio,
             cfg,
             world,
@@ -223,8 +224,6 @@ impl App {
             looked: now,
             alone: None,
             pull: 1.0,
-            zoom: 1.0,
-            closed: None,
             leaving: None,
             quit: false,
         };
@@ -237,8 +236,7 @@ impl App {
         Ok(a)
     }
     fn habits(&self) -> Habits {
-        let h = habits(&self.cfg, &self.world);
-        Habits { s: h.s * self.zoom, ..h }
+        habits(&self.cfg, &self.world)
     }
 
     /// The icon in the notification area. Under Smooth there is none: the settings of Smooth lead here.
@@ -268,12 +266,8 @@ impl App {
         match &mut self.room {
             Some(r) => {
                 r.front();
-                if self.closed.take().is_some() {
-                    // Changed your mind? Back in.
-                    r.stay();
-                    self.look();
-                    self.cat.move_in(&self.world);
-                }
+                // Changed your mind? Up again; the cat follows when it stands.
+                r.stay();
             }
             None => {
                 self.room = Room::new(&self.studio, ROOM, &self.world, &self.cfg).ok();
@@ -284,11 +278,10 @@ impl App {
             }
         }
     }
-    /// The cat runs out first, then the room goes back into the bar.
+    /// The room goes back into the bar at once, and the cat leaps out of it.
     fn close(&mut self) {
-        if let Some(r) = self.room.as_mut().filter(|r| !r.closing) {
+        if let Some(r) = self.room.as_mut().filter(|r| !r.closing()) {
             r.close();
-            self.closed = Some(Instant::now());
             self.look();
             let h = self.habits();
             self.cat.move_out(&self.world, &h);
@@ -328,13 +321,14 @@ impl App {
             Ev::Down(h) => {
                 let p = sys::pointer();
                 unsafe { SetCapture(HWND(h as _)) };
-                self.grab = if h == self.yarn.hwnd.0 as isize { Grab::Ball } else { Grab::Cat(p.0, p.1) };
+                self.grab = if h == self.yarn.hwnd.0 as isize { Grab::Ball } else { Grab::Cat(p.0, p.1, sys::alt()) };
             }
             Ev::Up => {
                 let h = self.habits();
                 match std::mem::replace(&mut self.grab, Grab::None) {
+                    Grab::Cat(.., true) => self.cat.lull(),
                     Grab::Cat(..) => self.cat.poke(),
-                    Grab::Carry => self.cat.let_go(&h),
+                    Grab::Carry => self.cat.let_go(&self.world, &h),
                     Grab::Ball => self.cat.throw_ball(&h),
                     Grab::None => return false,
                 }
@@ -382,6 +376,9 @@ impl App {
                 self.plugin = true;
                 self.icon(false);
             }
+            Ev::Call(SLEEP) => self.cat.lull(),
+            Ev::Call(VISIT) => self.cat.invite(&self.world, &self.habits(), sys::night()),
+            Ev::Call(STROLL) => self.cat.stroll_below(&self.world),
             Ev::Call(QUIT) => self.quit = true,
             Ev::Call(_) => {}
         }
@@ -395,6 +392,12 @@ impl App {
             Do::Right(r) => c.right = r,
             Do::Mood(m) => c.mood = m,
             Do::Hunts(h) => c.hunts = h,
+            Do::Guests(g) => {
+                c.guests = g;
+                if let Some(v) = self.cat.guest.as_mut().filter(|_| !g) {
+                    v.flee(self.cat.x);
+                }
+            }
             Do::Lang(l) => c.lang = Some(l),
             Do::Close => return self.close(),
             Do::Come(x) => return self.cat.come(x),
@@ -431,6 +434,7 @@ impl App {
             COMMAND_YARN if self.cat.ball.is_some() => self.cat.ball = None,
             COMMAND_YARN if self.room.is_some() => self.take(Toy::Yarn),
             COMMAND_YARN => self.cat.toss(&self.world, &h),
+            COMMAND_GUEST => self.cat.invite(&self.world, &h, sys::night()),
             COMMAND_OUT => self.cat.go_out(),
             COMMAND_HOME => self.cat.come_home(&self.world, &h),
             COMMAND_NAP => self.cat.nap(&self.world, &h),
@@ -447,7 +451,7 @@ impl App {
         let dt = (now - self.last).as_secs_f32().min(0.25);
         self.last = now;
         let p = sys::pointer();
-        if let Grab::Cat(x, y) = self.grab {
+        if let Grab::Cat(x, y, _) = self.grab {
             if (p.0 - x).abs() + (p.1 - y).abs() > (6.0 * self.world.k) as i32 {
                 self.grab = Grab::Carry;
                 self.cat.grab();
@@ -460,19 +464,20 @@ impl App {
         }
         let h = self.habits();
         match self.grab {
-            Grab::Carry => self.cat.carry(p.0 as f32, p.1 as f32, dt, &h),
-            Grab::Ball => self.cat.hold_ball(p.0 as f32, p.1 as f32, dt),
+            Grab::Carry => self.cat.carry(p.0 as f32, p.1 as f32, dt, &self.world, &h),
+            Grab::Ball => self.cat.hold_ball(p.0 as f32, p.1 as f32, dt, &self.world),
             _ => {}
         }
         if self.world.covered && !self.cat.held() {
             self.layer.hide();
             self.yarn.hide();
+            self.visitor.hide();
             if let Some(r) = &mut self.room {
                 r.hide();
             }
         } else {
             self.live_in(dt);
-            let s = Sense { pointer: (p.0 as f32, p.1 as f32), idle: sys::idle() };
+            let s = Sense { pointer: (p.0 as f32, p.1 as f32), idle: sys::idle(), night: sys::night() };
             // Small steps, however long it has been.
             let n = (dt * 60.0).ceil().max(1.0);
             for _ in 0..n as u32 {
@@ -482,7 +487,17 @@ impl App {
                 let Event::Touch(x, y, hard) = e;
                 sys::touch(x, y, hard);
             }
-            self.paint(&h);
+            // In front of the bar it is never in the way: clicks go through, and it fades where your hand is.
+            let low = self.cat.low() && !self.cat.held();
+            self.layer.let_through(low);
+            let near = (p.0 as f32 - self.cat.x).abs() < 70.0 * h.s && (p.1 as f32) > self.cat.y - 110.0 * h.s;
+            let to = if low && near { 0.28 } else { 1.0 };
+            self.layer.solid += (to - self.layer.solid) * (1.0 - (-dt * 12.0).exp());
+            // The room may want more pictures than a cat at rest does.
+            if self.grab != Grab::None || (now - self.drawn).as_secs_f32() > 0.9 / self.cat.pace() {
+                self.drawn = now;
+                self.paint(&h);
+            }
         }
         if self.leaving.is_some_and(|t| {
             let past = 60.0 * self.world.k;
@@ -494,20 +509,11 @@ impl App {
     }
     /// The room, and what changes for the cat with it.
     fn live_in(&mut self, dt: f32) {
-        let indoors = self.world.indoors(self.cat.x);
-        let to = if indoors { CLOSE_UP } else { 1.0 };
-        self.zoom += (to - self.zoom) * (1.0 - (-dt * 7.0).exp());
         let Some(r) = &mut self.room else { return };
         let stood = r.stands();
         r.frame(dt, &self.cfg, self.cat.ball.map(|b| b.kind));
-        if let Some(t) = self.closed {
-            // Not from under its paws, unless it will not go.
-            if (!indoors && !self.cat.held()) || t.elapsed() > Duration::from_secs(7) {
-                r.sink();
-            }
-        }
         if r.gone() {
-            (self.room, self.closed) = (None, None);
+            self.room = None;
             self.under();
             self.look();
         } else if r.stands() != stood {
@@ -519,9 +525,7 @@ impl App {
         }
     }
     fn look(&mut self) {
-        // The screen it is on: where the hand is, or its own middle.
-        let at = if self.cat.held() { sys::pointer() } else { (self.cat.x as i32, (self.cat.y - 20.0) as i32) };
-        self.world = sys::look(at.0, at.1);
+        self.world = sys::look();
         if let Some(r) = &mut self.room {
             if !r.fits(&self.world) {
                 r.settle(&self.world, &self.cfg);
@@ -531,6 +535,7 @@ impl App {
         self.under();
         if sys::below_bar(self.layer.hwnd) {
             self.yarn.raise();
+            self.visitor.raise();
             self.layer.raise();
             if let Some(r) = &self.room {
                 r.raise();
@@ -548,7 +553,11 @@ impl App {
     fn paint(&mut self, h: &Habits) {
         let c = &self.cat;
         let s = h.s;
-        let words = if room::vi(&self.cfg) { ["MEO!", "Méo?", "Meo~", "Ngoao!"] } else { ["MEOW!", "Mrrp?", "Nya~", "Prrr!"] };
+        let words = if room::vi(&self.cfg) {
+            ["MEO!", "Méo?", "Meo~", "Ngoao!", "KHÈ!", "Hắt xì!", "Ek ek ek", "Hức!", "?", "?!", "Hứ!"]
+        } else {
+            ["MEOW!", "Mrrp?", "Nya~", "Prrr!", "HSSS!", "Achoo!", "Ek ek ek", "Hic!", "?", "?!", "Hmph!"]
+        };
         let look = Look { breed: &BREEDS[self.cfg.breed], pose: c.picture(), t: c.clock, face: c.face, spin: 0.0, shadow: c.shadow(&self.world, h), behind: c.behind(), keep: false };
         // The paws are at this point of the window.
         // What floats around it stays readable when the cat is small.
@@ -562,13 +571,22 @@ impl App {
                 for m in &c.motes {
                     cat::bit(pen, m.kind, ((m.x - c.x) / s, (m.y - c.y) / s), m.size * more.sqrt(), m.part());
                 }
-                if let Some((w, age)) = c.says {
+                if let Some((w, age)) = c.says.filter(|s| s.1 > 0.0) {
                     let (x, y) = cat::crown(&look);
                     let grown = (age * 9.0).min(1.0).min((1.5 - age) * 9.0);
-                    pen.at(x + 4.0, y - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), words[w.min(3)], grown));
+                    pen.at(x + 4.0, y - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), words[w.min(10)], grown));
                 }
             })
         });
+        match &c.guest {
+            Some(v) => {
+                let (w, up, down) = if v.kind == Kind::Bubbles { (190.0, 130.0, 130.0) } else { (40.0, 40.0, 30.0) };
+                let (x, y) = ((v.x - w * s).floor(), (v.y - up * s).floor());
+                self.visitor.solid = v.there.clamp(0.0, 1.0);
+                let _ = self.visitor.show(x as i32, y as i32, (w * 2.0 * s) as i32 + 1, ((up + down) * s) as i32 + 1, |pen| pen.at(v.x - x, v.y - y, s, |pen| guests::paint(pen, v, s, c.clock)));
+            }
+            None => self.visitor.hide(),
+        }
         let Some(b) = &c.ball else {
             GHOST.set(0);
             return self.yarn.hide();
@@ -616,7 +634,7 @@ impl App {
     }
 }
 fn habits(c: &Config, w: &World) -> Habits {
-    Habits { s: c.size as f32 * w.k / 100.0, home_right: c.right, mood: c.mood, hunts: c.hunts }
+    Habits { s: c.size as f32 * w.k / 100.0, home_right: c.right, mood: c.mood, hunts: c.hunts, kind: c.breed, guests: c.guests }
 }
 
 /// The menu under the right button. What was chosen, or 0.
@@ -632,6 +650,7 @@ fn menu(host: HWND, cfg: &Config, ball: bool) -> usize {
         let _ = AppendMenuW(m, MF_POPUP, breeds.0 as usize, &t("Breed", "Giống mèo"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(m, MF_STRING, COMMAND_YARN, &if ball { t("Put the toy away", "Cất đồ chơi") } else { t("Toss some yarn", "Ném cuộn len") });
+        let _ = AppendMenuW(m, MF_STRING, COMMAND_GUEST, &t("Invite a visitor", "Gọi khách tới chơi"));
         let _ = AppendMenuW(m, MF_STRING, COMMAND_OUT, &t("Go and play", "Đi chơi đi"));
         let _ = AppendMenuW(m, MF_STRING, COMMAND_HOME, &t("Come back to your corner", "Về góc nào"));
         let _ = AppendMenuW(m, MF_STRING, COMMAND_NAP, &t("Take a nap", "Ngủ đi"));

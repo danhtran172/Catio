@@ -8,14 +8,18 @@ pub struct Island {
 }
 
 /// The playroom while it stands on the bar. What it holds is part of the ground, like the islands.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Den {
     pub x0: f32,
     pub x1: f32,
     /// The middle of the cushion.
     pub bed: f32,
-    /// The cat lives here. Otherwise it is on its way out.
-    pub open: bool,
+    /// The post to scratch, the bowl, the window, the chest, and the ball that hangs from the tree.
+    pub post: f32,
+    pub bowl: f32,
+    pub pane: f32,
+    pub chest: f32,
+    pub bob: f32,
 }
 
 /// One screen.
@@ -25,6 +29,10 @@ pub struct World {
     pub right: f32,
     pub top: f32,
     pub floor: f32,
+    /// The lower level, in front of the bar: the end of the screen.
+    pub base: f32,
+    /// Where the screen ends.
+    pub bottom: f32,
     /// From left to right.
     pub islands: Vec<Island>,
     /// Pixels in a unit of the interface.
@@ -64,9 +72,14 @@ impl World {
     pub fn indoors(&self, x: f32) -> bool {
         self.den.is_some_and(|d| x >= d.x0 && x <= d.x1)
     }
-    /// The room, if the cat may stay.
+    /// The room, while it stands.
     pub fn room(&self) -> Option<Den> {
-        self.den.filter(|d| d.open)
+        self.den
+    }
+    /// Is there anything to climb up from below?
+    pub fn deep(&self) -> bool {
+        let least = 14.0 * self.k;
+        self.base - self.floor > least || self.islands.iter().any(|i| self.base - i.top > least)
     }
     pub fn grounds(&self) -> Vec<Ground> {
         let mut out: Vec<Ground> = vec![];
@@ -117,13 +130,14 @@ pub fn islands(boxes: &[Rect], at: i32, least: i32) -> Vec<Island> {
     row.iter().map(|b| Island { x0: b.0 as f32, x1: b.2 as f32, top: top(b) as f32 }).filter(|i| at as f32 - i.top >= least as f32).collect()
 }
 
-#[cfg(test)]
 pub fn sample() -> World {
     World {
         left: 0.0,
         right: 1920.0,
         top: 0.0,
         floor: 1080.0,
+        base: 1080.0,
+        bottom: 1080.0,
         k: 1.25,
         covered: false,
         den: None,
@@ -151,7 +165,7 @@ mod tests {
     #[test]
     fn the_room_takes_the_place_of_islands() {
         let mut w = sample();
-        let den = Den { x0: 600.0, x1: 1178.0, bed: 700.0, open: true };
+        let den = Den { x0: 600.0, x1: 1178.0, bed: 700.0, ..Den::default() };
         w.furnish(den, &[Island { x0: 600.0, x1: 900.0, top: 980.0 }, Island { x0: 900.0, x1: 1178.0, top: 900.0 }]);
         assert_eq!(w.islands.iter().map(|i| (i.x0, i.x1, i.top)).collect::<Vec<_>>(), [(332.0, 600.0, 1032.0), (600.0, 900.0, 980.0), (900.0, 1178.0, 900.0)]);
         assert!(w.indoors(700.0) && !w.indoors(599.0));

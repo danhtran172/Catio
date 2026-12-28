@@ -23,6 +23,8 @@ pose! {
     rot = 0.0, wide = 1.0, high = 1.0,
     /// Turned towards you, and rolled over (radians).
     front = 0.0, roll = 0.0,
+    /// Turned round on the spot, and how high the back is humped.
+    spin = 0.0, arch = 0.0,
     hip_x = -15.0, hip_y = -27.0, hip_r = 14.0,
     chest_x = 9.0, chest_y = -28.5, chest_r = 13.0,
     head_x = 14.0, head_y = -56.0, head_a = 0.0,
@@ -50,8 +52,16 @@ pose! {
     dizzy = 0.0,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Act {
+macro_rules! acts {
+    ($($(#[$m:meta])* $a:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Act { $($(#[$m])* $a),+ }
+        impl Act {
+            pub const ALL: &'static [Act] = &[$(Act::$a),+];
+        }
+    };
+}
+acts! {
     Stand,
     Walk,
     Run,
@@ -78,45 +88,79 @@ pub enum Act {
     Peek,
     /// Head down over something tasty.
     Eat,
+    // From here on: see `antics`.
+    Yawn,
+    /// Slowly, the way cats say that they like you.
+    Blink,
+    Tilt,
+    Listen,
+    LookUp,
+    /// At birds.
+    Chatter,
+    /// Falls asleep while it sits.
+    Nod,
+    Hiccup,
+    Sneeze,
+    Sulk,
+    Proud,
+    Beckon,
+    /// Gives you a paw.
+    Five,
+    Wash,
+    Bib,
+    Flank,
+    Leg,
+    Scratch,
+    Shake,
+    Sphinx,
+    Side,
+    Dream,
+    Belly,
+    /// Asleep on its back.
+    Upside,
+    Sprawl,
+    Flop,
+    Roll,
+    Shy,
+    Sniff,
+    LookBack,
+    Rub,
+    Arch,
+    Hiss,
+    Startle,
+    Beg,
+    Meerkat,
+    Dance,
+    Box,
+    /// At a post, upright.
+    Claw,
+    Trot,
+    Sneak,
+    Hop,
+    Spin,
+    Pounce,
+    /// At the ground.
+    Rake,
+    Dig,
+    Kick,
+    Drink,
+    /// Up the front of the bar, seen from behind.
+    Climb,
 }
 impl Act {
-    #[cfg(test)]
-    pub const ALL: [Act; 22] = [
-        Act::Stand,
-        Act::Walk,
-        Act::Run,
-        Act::Sit,
-        Act::Groom,
-        Act::Loaf,
-        Act::Sleep,
-        Act::Stretch,
-        Act::Crouch,
-        Act::Jump,
-        Act::Fall,
-        Act::Land,
-        Act::Dangle,
-        Act::Flat,
-        Act::Wave,
-        Act::Cheer,
-        Act::Swipe,
-        Act::Knead,
-        Act::Meow,
-        Act::Purr,
-        Act::Peek,
-        Act::Eat,
-    ];
     /// How quickly the body gets into it, per second.
     pub fn haste(self) -> f32 {
         match self {
-            Act::Walk | Act::Run | Act::Land | Act::Swipe => 26.0,
+            Act::Walk | Act::Run | Act::Land | Act::Swipe | Act::Trot | Act::Sneak | Act::Hop => 26.0,
+            Act::Startle | Act::Shake | Act::Sneeze | Act::Spin | Act::Box | Act::Scratch | Act::Dig | Act::Kick | Act::Chatter | Act::Pounce => 24.0,
             Act::Jump | Act::Fall | Act::Dangle | Act::Crouch | Act::Flat => 18.0,
-            Act::Loaf | Act::Sleep | Act::Stretch => 6.0,
+            Act::Loaf | Act::Sleep | Act::Stretch | Act::Sphinx | Act::Side | Act::Dream | Act::Upside | Act::Sprawl | Act::Sulk => 6.0,
             _ => 11.0,
         }
     }
 }
 
-fn sitting() -> Pose {
+pub fn sitting() -> Pose {
     Pose {
         hip_x: -8.0,
         hip_y: -16.5,
@@ -144,6 +188,20 @@ fn sitting() -> Pose {
     }
 }
 
+/// Where a paw is, `at` strides into the walk: how far ahead, and how high. It is on the ground for `duty` of a stride, and there it
+/// stays where it is while the cat moves on over it. Then it swings ahead in an arc and is slowing down already when it lands.
+pub fn foot(at: f32, duty: f32, reach: f32, lift: f32) -> (f32, f32) {
+    let p = at.rem_euclid(1.0);
+    if p < duty {
+        return (reach * (1.0 - 2.0 * p / duty), 0.0);
+    }
+    let q = (p - duty) / (1.0 - duty);
+    let m = (-2.0 * (1.0 - duty) / duty).max(-1.7);
+    let (q2, q3) = (q * q, q * q * q);
+    let x = -(2.0 * q3 - 3.0 * q2 + 1.0) + (3.0 * q2 - 2.0 * q3) + m * (q3 - 2.0 * q2 + q) + m * (q3 - q2);
+    (reach * x, -lift * (PI * q.powf(0.85)).sin().max(0.0))
+}
+
 /// What the body does `t` seconds into something. `stride` counts steps, so that paws do not slide.
 pub fn pose(act: Act, t: f32, stride: f32) -> Pose {
     let breath = (t * 2.2).sin();
@@ -151,55 +209,71 @@ pub fn pose(act: Act, t: f32, stride: f32) -> Pose {
     match act {
         Act::Stand => base,
         Act::Walk => {
-            let step = |shift: f32| {
-                let a = (stride + shift) * TAU;
-                (a.cos() * 7.5, -(a.sin().max(0.0)) * 6.5)
-            };
-            let (a, b, c, d) = (step(0.0), step(0.5), step(0.55), step(0.05));
-            let bob = (stride * TAU * 2.0).sin();
+            // One paw after the other: back, front, and then the other side.
+            let step = |shift: f32, lift: f32| foot(stride + shift, 0.62, 12.0, lift);
+            let (bn, fnear, bf, ffar) = (step(0.0, 5.5), step(0.75, 6.5), step(0.5, 5.5), step(0.25, 6.5));
+            let a = stride * TAU;
+            // The hips sink on the side whose leg swings, the shoulders a little later, and the head stays calm.
+            let (hips, chest) = ((2.0 * a - 0.6).sin(), (2.0 * a + 1.0).sin());
             Pose {
-                fn_x: 13.0 + a.0,
-                fn_y: a.1,
-                ff_x: 7.0 + b.0,
-                ff_y: b.1 - 1.0,
-                bn_x: -18.0 + c.0,
-                bn_y: c.1,
-                bf_x: -12.0 + d.0,
-                bf_y: d.1 - 1.0,
-                hip_y: -27.5 + bob * 1.2,
-                chest_y: -28.5 - bob * 1.2,
-                head_y: -55.5 - bob * 1.6,
-                head_a: bob * 0.035,
-                turn: 0.65,
-                tail_a: -1.95 + (stride * TAU).sin() * 0.12,
-                wag: 0.2,
+                front: -0.2,
+                roll: a.sin() * 0.05,
+                fn_x: 12.0 + fnear.0,
+                fn_y: fnear.1,
+                ff_x: 11.0 + ffar.0,
+                ff_y: ffar.1,
+                bn_x: -16.0 + bn.0,
+                bn_y: bn.1,
+                bf_x: -15.0 + bf.0,
+                bf_y: bf.1,
+                hip_x: -15.0 + a.cos() * 0.6,
+                hip_y: -27.4 + hips * 0.9,
+                chest_y: -28.2 + chest * 0.9,
+                head_x: 15.5 + (2.0 * a + 0.4).cos() * 0.8,
+                head_y: -54.5 + (2.0 * a + 0.2).sin() * 0.8,
+                head_a: -a.sin() * 0.03,
+                turn: 0.62,
+                spread: 5.0,
+                hind: 5.6,
+                tail_a: -1.95 + (a - 0.9).sin() * 0.09,
+                bend: 0.1 + (a - 1.9).sin() * 0.16,
+                curl: 0.75 + (a - 2.9).sin() * 0.25,
+                wag: 0.06,
                 ..base
             }
         }
         Act::Run => {
+            // A gallop: the hind legs push, the front legs catch, and the back bends and stretches between them.
+            let leg = |shift: f32, reach: f32, lift: f32| foot(stride + shift, 0.36, reach, lift);
+            let (bn, bf, fnear, ffar) = (leg(0.0, 16.0, 9.0), leg(-0.09, 16.0, 9.0), leg(-0.48, 16.0, 11.0), leg(-0.58, 16.0, 11.0));
             let a = stride * TAU;
-            let (s, c) = (a.sin(), a.cos());
+            let long = (a - 2.8).cos();
+            let up = (2.0 * a - 0.4).cos();
+            let pitch = (a - 0.5).sin();
             Pose {
-                rot: s * 0.13,
-                hip_x: -18.0 - c * 3.0,
-                hip_y: -25.0 - s * 2.0,
-                chest_x: 13.0 + c * 3.0,
-                chest_y: -25.0 + s * 2.0,
-                head_x: 25.0 + c * 3.0,
-                head_y: -47.0 + s * 2.0,
+                front: -0.25,
+                hip_x: -16.0 - long * 3.4,
+                hip_y: -25.5 - up * 1.8 + pitch * 1.8,
+                chest_x: 12.5 + long * 3.0,
+                chest_y: -25.5 - up * 1.8 - pitch * 2.0,
+                arch: (-long).max(0.0) * 4.0,
+                head_x: 25.0 + long * 2.4,
+                head_y: -46.0 - up * 1.5 - pitch * 1.2,
                 turn: 0.8,
-                fn_x: 19.0 + c * 16.0,
-                fn_y: -4.0 - (s * 9.0).max(0.0),
-                ff_x: 13.0 + (a - 0.5).cos() * 16.0,
-                ff_y: -4.0 - ((a - 0.5).sin() * 9.0).max(0.0),
-                bn_x: -21.0 - c * 15.0,
-                bn_y: -4.0 - (-s * 9.0).max(0.0),
-                bf_x: -16.0 - (a - 0.5).cos() * 15.0,
-                bf_y: -4.0 - ((-(a - 0.5).sin()) * 9.0).max(0.0),
-                tail_a: -2.7,
-                bend: 0.5,
-                curl: -0.2,
-                wag: 0.35,
+                fn_x: 15.0 + fnear.0,
+                fn_y: fnear.1,
+                ff_x: 14.0 + ffar.0,
+                ff_y: ffar.1,
+                bn_x: -14.0 + bn.0,
+                bn_y: bn.1,
+                bf_x: -13.0 + bf.0,
+                bf_y: bf.1,
+                spread: 5.0,
+                hind: 5.6,
+                tail_a: -2.75 + pitch * 0.12,
+                bend: 0.4 + (a - 1.6).sin() * 0.25,
+                curl: -0.2 + (a - 2.6).sin() * 0.3,
+                wag: 0.05,
                 ear_l: 0.25,
                 ear_r: 0.25,
                 pupil: 0.8,
@@ -590,6 +664,7 @@ pub fn pose(act: Act, t: f32, stride: f32) -> Pose {
             pupil: 0.8,
             ..base
         },
+        _ => crate::antics::antic(act, t, stride),
     }
 }
 
@@ -604,7 +679,7 @@ mod tests {
 
     #[test]
     fn every_pose_is_sound() {
-        for a in Act::ALL {
+        for a in Act::ALL.iter().copied() {
             for i in 0..200 {
                 let p = pose(a, i as f32 * 0.05, i as f32 * 0.07);
                 assert!(p.all().iter().all(|v| v.is_finite() && v.abs() < 120.0), "{a:?}");
@@ -612,6 +687,42 @@ mod tests {
                 // On the ground: no paw goes through the floor.
                 assert!([p.fn_y, p.ff_y, p.bn_y, p.bf_y].iter().all(|y| *y <= 0.01), "{a:?}");
             }
+        }
+    }
+    #[test]
+    fn every_antic_has_a_pose_of_its_own() {
+        for (i, a) in Act::ALL.iter().enumerate() {
+            for b in &Act::ALL[i + 1..] {
+                assert!((0..20).any(|k| pose(*a, k as f32 * 0.1, 0.1) != pose(*b, k as f32 * 0.1, 0.1)), "{a:?} {b:?}");
+            }
+        }
+        assert!(Act::ALL.len() >= 66);
+    }
+    #[test]
+    fn paws_do_not_slide() {
+        use crate::skits::Gait;
+        for g in Gait::ALL {
+            let (mut on, mut sum) = (0, 0.0);
+            for i in 0..400 {
+                let (a, b) = (i as f32 / 400.0, (i + 1) as f32 / 400.0);
+                let (p, q) = (pose(g.act(), 1.0, a), pose(g.act(), 1.0, b));
+                for (x0, y0, x1, y1) in [(p.fn_x, p.fn_y, q.fn_x, q.fn_y), (p.bn_x, p.bn_y, q.bn_x, q.bn_y), (p.ff_x, p.ff_y, q.ff_x, q.ff_y), (p.bf_x, p.bf_y, q.bf_x, q.bf_y)] {
+                    if y0 == 0.0 && y1 == 0.0 {
+                        // Seen from where you are, a paw goes back as far as the cat goes ahead.
+                        on += 1;
+                        sum += (x0 - x1) * (crate::cat::ASIDE + p.front).cos() * 400.0;
+                    }
+                }
+            }
+            let (_, stride) = g.speed();
+            assert!(on > 300 && (sum / on as f32 / stride - 1.0).abs() < 0.03, "{g:?}: {} instead of {stride}", sum / on as f32);
+        }
+    }
+    #[test]
+    fn a_walking_cat_always_stands_on_two_paws() {
+        for i in 0..100 {
+            let p = pose(Act::Walk, 1.0, i as f32 / 100.0);
+            assert!([p.fn_y, p.ff_y, p.bn_y, p.bf_y].iter().filter(|y| **y == 0.0).count() >= 2);
         }
     }
     #[test]
