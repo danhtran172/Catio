@@ -25,9 +25,13 @@ pose! {
     front = 0.0, roll = 0.0,
     /// Turned round on the spot, and how high the back is humped.
     spin = 0.0, arch = 0.0,
+    /// Bent sideways from the nose to the tip of the tail, towards you: radians to a unit.
+    coil = 0.0,
     hip_x = -15.0, hip_y = -27.0, hip_r = 14.0,
     chest_x = 9.0, chest_y = -28.5, chest_r = 13.0,
     head_x = 14.0, head_y = -56.0, head_a = 0.0,
+    /// How far the head is beside the body, towards you, on a cat of the usual size.
+    head_z = 0.0,
     /// Where the face looks: -1 to 1 across, -1 to 1 down.
     turn = 0.35, nod = 0.0,
     /// How far the ears lean out.
@@ -50,6 +54,18 @@ pose! {
     mouth = 0.0,
     /// Eyes that go round.
     dizzy = 0.0,
+    /// One eye shut, and the tip of the tongue out: 0 to 1.
+    wink = 0.0, tongue = 0.0,
+    /// The lids slant: 1 cross, -1 worried. Where the pupils go, from -1 to 1. The lips: 1 a broad smile, -1 a frown.
+    brow = 0.0, aside = 0.0, lips = 0.0,
+    /// Eyes full of water that runs down, and a mouth far larger than a cat's should be: 0 to 1.
+    tears = 0.0, gape = 0.0,
+    /// Head over heels (radians), and how far the whole cat is off the ground.
+    flip = 0.0, air = 0.0,
+    /// How far the fur stands on end, and how far the lips are off the teeth: 0 to 1.
+    puff = 0.0, snarl = 0.0,
+    /// How far beside the middle it walks when it turns: a circle of this size.
+    ring = 0.0,
 }
 
 macro_rules! acts {
@@ -146,18 +162,196 @@ acts! {
     Drink,
     /// Up the front of the bar, seen from behind.
     Climb,
+    Wink,
+    /// Forgot its tongue outside.
+    Blep,
+    Sing,
+    Bow,
+    /// With very large eyes.
+    Plead,
+    /// Holds its tail and combs it.
+    Tail,
+    /// Backwards, once round.
+    Flip,
+    Shiver,
+    /// One paw on the ground, again and again: it is waiting.
+    Tap,
+    /// Whatever stands there has to go over the edge.
+    Nudge,
+    /// Its head on its paws.
+    Chin,
+    /// Sideways on the tips of its toes, twice as large as before.
+    Crab,
+    /// All its fur stands up, and it does not know why.
+    Fluff,
+    /// Round and round on the same spot.
+    Circle,
+    /// Too fast to stop.
+    Skid,
+    /// Claps its paws around a fly, and has a look.
+    Catch,
+    /// At the tip of its own tail.
+    Bat,
+    // Cats that everybody has seen on the internet: see `antics::meme`.
+    /// Round and round, at full speed.
+    Oiia,
+    /// Mouth shut, mouth open.
+    Pop,
+    Cry,
+    Huh,
+    /// Happy, happy, happy.
+    Happy,
+    /// Its head goes with the music.
+    Vibe,
+    Grumpy,
+    /// Shouted at over dinner.
+    Scolded,
+    /// Its eyes alone turn to you.
+    SideEye,
+    /// A smile, because one has to.
+    Polite,
+    Shock,
+    /// Left paw, right paw, on the drums.
+    Bongo,
 }
 impl Act {
     /// How quickly the body gets into it, per second.
     pub fn haste(self) -> f32 {
         match self {
             Act::Walk | Act::Run | Act::Land | Act::Swipe | Act::Trot | Act::Sneak | Act::Hop => 26.0,
-            Act::Startle | Act::Shake | Act::Sneeze | Act::Spin | Act::Box | Act::Scratch | Act::Dig | Act::Kick | Act::Chatter | Act::Pounce => 24.0,
+            Act::Startle
+            | Act::Shake
+            | Act::Sneeze
+            | Act::Spin
+            | Act::Box
+            | Act::Scratch
+            | Act::Dig
+            | Act::Kick
+            | Act::Chatter
+            | Act::Pounce
+            | Act::Flip
+            | Act::Shiver
+            | Act::Crab
+            | Act::Circle
+            | Act::Skid
+            | Act::Oiia
+            | Act::Pop
+            | Act::Happy
+            | Act::Shock
+            | Act::Bongo
+            | Act::Catch => 24.0,
             Act::Jump | Act::Fall | Act::Dangle | Act::Crouch | Act::Flat => 18.0,
-            Act::Loaf | Act::Sleep | Act::Stretch | Act::Sphinx | Act::Side | Act::Dream | Act::Upside | Act::Sprawl | Act::Sulk => 6.0,
+            Act::Loaf | Act::Sleep | Act::Stretch | Act::Sphinx | Act::Side | Act::Dream | Act::Upside | Act::Sprawl | Act::Sulk | Act::Chin => 6.0,
             _ => 11.0,
         }
     }
+}
+
+fn ease(a: f32, b: f32, t: f32) -> f32 {
+    let k = ((t - a) / (b - a)).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+/// The front paws reach for the ground, the rump is still up, and it looks where it is going.
+fn reaching() -> Pose {
+    Pose {
+        hip_x: -13.0,
+        hip_y: -43.0,
+        chest_x: 9.0,
+        chest_y: -29.0,
+        head_x: 21.0,
+        head_y: -45.0,
+        nod: 0.6,
+        arch: 3.0,
+        fn_x: 21.0,
+        ff_x: 14.0,
+        bn_x: -19.0,
+        bn_y: -19.0,
+        bf_x: -11.0,
+        bf_y: -16.0,
+        spread: 8.0,
+        tail_a: -1.35,
+        bend: -0.35,
+        curl: 0.5,
+        tail_l: 49.0,
+        wag: 0.25,
+        ear_l: 0.35,
+        ear_r: 0.35,
+        pupil: 0.9,
+        ..Pose::default()
+    }
+}
+/// In the air on its way down: all four legs out, and `near` the ground (0 to 1) it gets its paws below it.
+pub fn falling(t: f32, near: f32) -> Pose {
+    let s = (t * 17.0).sin();
+    let free = Pose {
+        hip_x: -17.0,
+        hip_y: -31.0,
+        chest_x: 11.0,
+        chest_y: -30.0,
+        head_x: 19.0,
+        head_y: -52.0,
+        nod: 0.4,
+        fn_x: 28.0 + s * 3.0,
+        fn_y: -9.0 - s * 3.0,
+        ff_x: 17.0 - s * 3.0,
+        ff_y: -5.0 + s * 3.0,
+        bn_x: -31.0 - s * 3.0,
+        bn_y: -11.0 + s * 3.0,
+        bf_x: -20.0 + s * 3.0,
+        bf_y: -7.0 - s * 3.0,
+        spread: 9.0,
+        hind: 9.0,
+        tail_a: -1.9 + s * 0.35,
+        bend: -0.3,
+        curl: 0.8,
+        wag: 0.3,
+        ear_l: 0.45,
+        ear_r: 0.45,
+        pupil: 0.9,
+        ..Pose::default()
+    };
+    free.toward(&reaching(), ease(0.0, 0.85, near))
+}
+/// How long it takes to come down and get up again.
+pub fn landing_time(hard: f32) -> f32 {
+    0.32 + 0.5 * hard
+}
+/// Down on the front paws, then on all four, deep into the knees, and up again. `hard` and `slide`, how far it is carried on, are 0 to 1.
+pub fn landing(t: f32, hard: f32, slide: f32) -> Pose {
+    let u = t / landing_time(hard);
+    let deep = Pose {
+        hip_x: -15.0 - 2.0 * slide,
+        hip_y: -27.0 + 11.0 * hard,
+        chest_x: 8.0 - 3.0 * slide,
+        chest_y: -28.0 + 14.5 * hard,
+        head_x: 18.0 - 2.0 * slide,
+        head_y: -54.0 + 26.0 * hard,
+        nod: 0.3,
+        fn_x: 21.0 + 7.0 * slide,
+        ff_x: 14.0 + 7.0 * slide,
+        bn_x: -23.0 + 9.0 * slide,
+        bf_x: -14.0 + 9.0 * slide,
+        spread: 6.2 + 3.5 * hard,
+        hind: 6.8 + 3.0 * hard,
+        wide: 1.0 + 0.12 * hard,
+        high: 1.0 - 0.1 * hard,
+        // The tail goes on up when the rest has stopped.
+        tail_a: -1.75,
+        bend: 0.25,
+        curl: 0.5,
+        tail_l: 49.0,
+        wag: 0.3,
+        ear_l: 0.5 * hard,
+        ear_r: 0.5 * hard,
+        eye: 1.0 - 0.75 * hard,
+        pupil: 0.8,
+        lips: -0.4 * hard,
+        ..Pose::default()
+    };
+    // A little too far up, and back.
+    let up = Pose { hip_y: -28.5, chest_y: -31.0, head_y: -59.0, high: 1.03, wide: 0.98, spread: 6.8, pupil: 0.75, ..Pose::default() };
+    let down = reaching().toward(&deep, ease(0.02, 0.19, u));
+    down.toward(&up, ease(0.5, 0.82, u)).toward(&Pose::default(), ease(0.82, 1.0, u))
 }
 
 pub fn sitting() -> Pose {
@@ -696,7 +890,7 @@ mod tests {
                 assert!((0..20).any(|k| pose(*a, k as f32 * 0.1, 0.1) != pose(*b, k as f32 * 0.1, 0.1)), "{a:?} {b:?}");
             }
         }
-        assert!(Act::ALL.len() >= 66);
+        assert!(Act::ALL.len() >= 84);
     }
     #[test]
     fn paws_do_not_slide() {

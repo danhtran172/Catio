@@ -17,11 +17,6 @@ fn text(exe: &Path) -> String {
     // A literal string of TOML: backslashes stay what they are.
     format!("name = \"Purrch\"\nabout = \"A little cat that lives on the bar\"\nprogram = '{}'\nstart = [\"--plugin\"]\nstop = [\"--quit\"]\nsettings = [\"--settings\"]\n", exe.display())
 }
-/// Whether it is this program that Smooth knows.
-pub fn plugged() -> bool {
-    let (Some(f), Ok(exe)) = (file(), std::env::current_exe()) else { return false };
-    std::fs::read_to_string(f).is_ok_and(|t| t == text(&exe))
-}
 pub fn plug(on: bool) -> std::io::Result<()> {
     let f = file().ok_or(std::io::ErrorKind::NotFound)?;
     if !on {

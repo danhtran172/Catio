@@ -3,6 +3,7 @@
 //!
 //! x goes to the right, y up, z towards you. The eye looks down as far as it does on the cat, so both fit together.
 use crate::cat::ABOVE;
+use crate::props::{self, Prop};
 use crate::solid::{blend, noise, Rgb, V};
 
 /// What the picture covers, in units of the interface. The origin is where a cat in the middle of the room has its paws.
@@ -35,6 +36,12 @@ enum Of {
     Sky,
     Lamp,
     Print,
+    /// Brown cardboard, with a strip of tape and a paw on the front.
+    Carton,
+    /// A wooden block with a paw on it.
+    Toy(u32),
+    /// Crumbly, with roots.
+    Soil,
 }
 #[derive(Clone, Copy)]
 struct Thing {
@@ -44,10 +51,17 @@ struct Thing {
     turn: f32,
     lean: f32,
     of: Of,
+    /// What comes loose with it, or `FIXED`.
+    part: u8,
+    /// Only this piece of it, after it broke.
+    cut: Option<(Prop, u8)>,
 }
+/// A part of the room itself. The cushion of the corner is not in the room at all.
+const FIXED: u8 = 255;
+const BED: u8 = 254;
 impl Thing {
     fn new(at: V, shape: Shape, of: Of) -> Thing {
-        Thing { at, shape, turn: 0.0, lean: 0.0, of }
+        Thing { at, shape, turn: 0.0, lean: 0.0, of, part: FIXED, cut: None }
     }
     fn inner(&self, p: V) -> V {
         let q = p - self.at;
@@ -58,7 +72,7 @@ impl Thing {
     }
     fn far(&self, p: V) -> f32 {
         let q = self.inner(p);
-        match self.shape {
+        let d = match self.shape {
             Shape::Block(h, r) => {
                 let d = V(q.0.abs() - h.0 + r, q.1.abs() - h.1 + r, q.2.abs() - h.2 + r);
                 V(d.0.max(0.0), d.1.max(0.0), d.2.max(0.0)).len() + d.0.max(d.1).max(d.2).min(0.0) - r
@@ -81,7 +95,28 @@ impl Thing {
                 let h = (q.dot(b) / b.dot(b)).clamp(0.0, 1.0);
                 (q - b * h).len() - (r0 + (r1 - r0) * h)
             }
-        }
+        };
+        let d = if self.of == Of::Soil { d + (noise(p * 0.42) - 0.5) * 2.6 + (noise(p * 1.1) - 0.5) * 1.1 } else { d };
+        self.cut.map_or(d, |(of, i)| self.broken(p, q, d, of, i))
+    }
+    /// Pots, bowls and globes are hollow, a frame has nothing in the middle, and all of them break along rough planes.
+    fn broken(&self, p: V, q: V, d: f32, of: Prop, i: u8) -> f32 {
+        let hole = match self.shape {
+            // The rim of a pot has no floor.
+            Shape::Post(h, wide, _) => (q.0.hypot(q.2) - wide + 2.0).max(if h > 3.0 { 1.8 - h - q.1 } else { -1e3 }),
+            Shape::Block(h, _) => (q.0.abs() - h.0 + 3.8).max(q.1.abs() - h.1 + 3.8),
+            Shape::Ball(r) => q.len() - r + 1.3,
+            _ => 1e3,
+        };
+        let all = middles(of);
+        let me = all[i as usize];
+        let far = |s: V| (p - s).dot(p - s);
+        let rough = (noise(p * 0.55) - 0.5) * 1.5;
+        all.iter().enumerate().filter(|s| s.0 != i as usize).fold(d.max(-hole), |d, (j, s)| {
+            // The same roughness on both sides, so that they fit together.
+            let side = if j < i as usize { rough } else { -rough };
+            d.max((far(me) - far(*s)) / (2.0 * (me - *s).len()) + side)
+        })
     }
     fn reach(&self) -> f32 {
         match self.shape {
@@ -110,6 +145,57 @@ fn shrink(things: &mut [Thing], about: V, k: f32) {
     }
 }
 
+/// The part that breaks, where it is, how wide and half how high. What it holds stays in one piece.
+fn vessel(p: Prop) -> Option<(V, f32, f32)> {
+    Some(match p {
+        Prop::Cactus => (V(-51.0, 114.0, -84.0), 6.5, 5.0),
+        Prop::Lamp => (V(84.0, 159.5, -83.0), 11.0, 11.0),
+        Prop::Ivy => (V(120.0, 151.5, -83.0), 9.0, 7.0),
+        Prop::Fern => (V(-260.0, 14.0, -66.0), 17.6, 14.0),
+        Prop::Bowl => (V(-111.0, 3.2, -4.0), 10.5, 3.2),
+        Prop::Portrait => (V(192.0, 168.0, -92.0), 24.0, 21.0),
+        _ => return None,
+    })
+}
+/// The middle of every piece it breaks into.
+fn middles(p: Prop) -> &'static [V] {
+    static ALL: std::sync::OnceLock<Vec<Vec<V>>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let of = |p: Prop| {
+            let Some((c, r, h)) = vessel(p) else { return vec![] };
+            if p == Prop::Portrait {
+                return [(-24.0, 14.0), (22.0, 19.0), (-19.0, -20.0), (24.0, -15.0), (1.0, 21.0), (-2.0, -21.0)].map(|(x, y)| c + V(x, y, 0.0)).to_vec();
+            }
+            let n = if p == Prop::Fern { 8 } else { 6 };
+            let mut v: Vec<V> = (0..n)
+                .map(|i| {
+                    let (s, co) = (i as f32 / n as f32 * std::f32::consts::TAU + 0.35 + (i * i % 3) as f32 * 0.16).sin_cos();
+                    c + V(co * r * 0.85, h * [0.5, -0.45, 0.2, -0.6][i % 4], s * r * 0.85)
+                })
+                .collect();
+            if p == Prop::Lamp {
+                v.extend([c + V(1.5, r * 0.9, 1.0), c + V(-1.0, -r * 0.9, 0.0)]);
+            }
+            v
+        };
+        Prop::ALL.map(of).to_vec()
+    });
+    &all[p as usize]
+}
+fn seen_at(p: V) -> (f32, f32) {
+    let (s, c) = ABOVE.sin_cos();
+    (p.0, p.1 * c - p.2 * s)
+}
+/// A part of the picture: left, top, width, height.
+pub type Frame = (f32, f32, f32, f32);
+/// The pieces of it: what of the picture may show one, and where the middle of each is.
+pub fn pieces(p: Prop) -> (Frame, Vec<(f32, f32)>) {
+    let Some((c, r, h)) = vessel(p) else { return (Default::default(), vec![]) };
+    let (x, y) = seen_at(c);
+    let up = if p == Prop::Portrait { h } else { h * ABOVE.cos() + r * ABOVE.sin() } + 2.0;
+    ((x - r - 2.0, y + up, r * 2.0 + 4.0, up * 2.0), middles(p).iter().map(|m| seen_at(*m)).collect())
+}
+
 /// The hole in the back wall.
 const PANE: (V, f32, f32) = (V(-78.0, 152.0, -100.0), 52.0, 41.0);
 const SHELF: V = V(82.0, 142.0, -83.0);
@@ -117,16 +203,32 @@ const SHELF: V = V(82.0, 142.0, -83.0);
 pub struct Diorama {
     all: Vec<(Thing, f32)>,
     night: bool,
+    /// Whether the lamp on the shelf burns at night.
+    lamp: bool,
 }
+/// A picture: how large, and premultiplied blue, green, red, alpha.
+pub type Picture = (usize, usize, Vec<u8>);
 
 impl Diorama {
-    pub fn new(night: bool) -> Diorama {
+    pub fn new(night: bool, lamp: bool) -> Diorama {
+        let mut d = Diorama::model(night, lamp);
+        d.all.retain(|(t, _)| t.part != BED);
+        d
+    }
+    fn model(night: bool, lamp: bool) -> Diorama {
         use Of::*;
         use Shape::*;
         let mut v: Vec<Thing> = vec![];
         macro_rules! put {
             ($x:expr, $y:expr, $z:expr, $s:expr, $of:expr) => {
                 v.push(Thing::new(V($x, $y, $z), $s, $of))
+            };
+        }
+        // Whatever was put there since `$from` comes loose as one.
+        macro_rules! loose {
+            ($from:expr, $part:expr) => {
+                let from = $from;
+                v[from..].iter_mut().for_each(|t| t.part = $part as u8);
             };
         }
         // The box itself.
@@ -163,10 +265,12 @@ impl Diorama {
             put!(w.0 + s * (wx + 33.0), w.1 + wy + 12.0, -88.0, Ball(4.4), Paint(0x8a5a33));
         }
         // A cactus on the sill.
+        let from = v.len();
         put!(w.0 + 27.0, w.1 - wy + 3.0, -84.0, Post(5.0, 6.5, 1.5), Glaze(0xf4f0e6));
         put!(w.0 + 27.0, w.1 - wy + 15.0, -84.0, Egg(V(6.0, 10.0, 6.0)), Paint(0x5f9b5a));
         put!(w.0 + 32.0, w.1 - wy + 14.0, -84.0, Stick(V(5.0, 5.0, 0.0), 2.3, 2.6), Paint(0x5f9b5a));
         put!(w.0 + 27.0, w.1 - wy + 25.5, -83.0, Ball(2.3), Paint(0xf28aa0));
+        loose!(from, Prop::Cactus);
 
         // The shelf, with books, a lamp and a plant that hangs down.
         let s = SHELF;
@@ -176,39 +280,83 @@ impl Diorama {
         }
         for (i, (h, c)) in [(15.0, 0xe9785c), (17.5, 0xf7c948), (13.5, 0x3f7f8c), (16.5, 0xf4efe2), (14.5, 0x7a5aa0)].into_iter().enumerate() {
             put!(s.0 - 45.0 + i as f32 * 6.6, s.1 + 2.8 + h, s.2, Block(V(3.0, h, 9.0), 1.0), Paint(c));
+            loose!(v.len() - 1, Prop::BOOKS[i]);
         }
+        let from = v.len();
         put!(s.0 + 2.0, s.1 + 5.0, s.2, Post(2.4, 8.0, 1.5), Paint(0x8a5a33));
         put!(s.0 + 2.0, s.1 + 17.5, s.2, Ball(11.0), Lamp);
+        loose!(from, Prop::Lamp);
+        let from = v.len();
         put!(s.0 + 38.0, s.1 + 9.5, s.2, Post(7.0, 9.0, 2.0), Glaze(0x3f7f8c));
         for (x, y, z) in
             [(0.0, 0.0, 0.0), (-6.0, 1.0, 5.0), (6.0, 1.0, 4.0), (10.0, -6.0, 7.0), (12.0, -15.0, 8.0), (13.5, -24.0, 8.0), (-9.0, -5.0, 8.0), (-10.5, -14.0, 9.0), (2.0, 5.0, 2.0), (13.0, -32.0, 8.0)]
         {
             put!(s.0 + 38.0 + x, s.1 + 18.0 + y, s.2 + z, Egg(V(5.2, 4.2, 3.6)), Paint(0x6fae62));
         }
+        loose!(from, Prop::Ivy);
+        let from = v.len();
         // A portrait of somebody's paw.
         put!(192.0, 168.0, -92.0, Block(V(24.0, 21.0, 2.4), 1.6), Paint(0x8a5a33));
         put!(192.0, 168.0, -90.4, Block(V(20.0, 17.0, 1.6), 0.6), Print);
+        loose!(from, Prop::Portrait);
 
         // A plant in the corner.
         let mut leaves: Vec<Thing> = vec![];
-        put!(-266.0, 13.0, -66.0, Post(13.0, 16.0, 3.0), Glaze(0xf4f0e6));
-        put!(-266.0, 25.0, -66.0, Post(2.4, 17.6, 2.0), Glaze(0xf4f0e6));
+        let from = v.len();
+        put!(-260.0, 13.0, -66.0, Post(13.0, 16.0, 3.0), Glaze(0xf4f0e6));
+        put!(-260.0, 25.0, -66.0, Post(2.4, 17.6, 2.0), Glaze(0xf4f0e6));
         for (i, (x, y)) in [(-14.0, 58.0), (-4.0, 74.0), (9.0, 66.0), (19.0, 46.0), (-22.0, 38.0), (4.0, 50.0)].into_iter().enumerate() {
             let z = [2.0, -6.0, -2.0, 4.0, 5.0, 10.0][i];
-            put!(-266.0, 24.0, -66.0, Stick(V(x, y - 14.0, z), 1.3, 0.9), Paint(0x4f8a4c));
-            leaves.push(Thing { lean: (x / y).atan(), ..Thing::new(V(-266.0 + x, 24.0 + y - 6.0, -66.0 + z), Egg(V(8.0, 17.0, 3.2)), Paint(if i % 2 == 0 { 0x5f9b5a } else { 0x79b46a })) });
+            put!(-260.0, 24.0, -66.0, Stick(V(x, y - 14.0, z), 1.3, 0.9), Paint(0x4f8a4c));
+            leaves.push(Thing {
+                lean: (x / y).atan(),
+                part: Prop::Fern as u8,
+                ..Thing::new(V(-260.0 + x, 24.0 + y - 6.0, -66.0 + z), Egg(V(8.0, 17.0, 3.2)), Paint(if i % 2 == 0 { 0x5f9b5a } else { 0x79b46a }))
+            });
         }
+        loose!(from, Prop::Fern);
 
-        // Where to lie: a fat round cushion.
+        // Where to lie, in the corner of the bar: a fat round cushion.
         let from = v.len();
         put!(-212.0, 8.0, 0.0, Post(8.2, 52.0, 7.6), Cushion);
         put!(-212.0, 1.8, 0.0, Post(1.8, 54.0, 1.8), Cloth(0xfbf1dc));
         shrink(&mut v[from..], V(-212.0, 0.0, 0.0), SMALL);
+        loose!(from, BED);
         // Where to eat.
         let from = v.len();
         put!(-111.0, 4.6, -4.0, Post(4.6, 15.0, 3.0), Glaze(0xf4f0e6));
         put!(-111.0, 7.6, -4.0, Post(1.8, 12.0, 1.4), Paint(0xa4622f));
         shrink(&mut v[from..], V(-111.0, 0.0, -4.0), SMALL);
+        loose!(from, Prop::Bowl);
+        // A box that somebody forgot to throw away: the best place of all.
+        let from = v.len();
+        let b = V(-205.0, 0.0, -30.0);
+        for s in [-1.0f32, 1.0] {
+            put!(b.0, 14.0, b.2 + s * 15.0, Block(V(27.0, 14.0, 1.1), 0.8), Carton);
+            put!(b.0 + s * 26.0, 14.0, b.2, Block(V(1.1, 14.0, 15.0), 0.8), Carton);
+            v.push(Thing { lean: s * 0.62, ..Thing::new(V(b.0 + s * 33.0, 24.0, b.2), Block(V(8.6, 0.9, 14.0), 0.7), Carton) });
+        }
+        put!(b.0, 1.0, b.2, Block(V(26.0, 1.0, 15.0), 0.5), Paint(0x8f6238));
+        put!(b.0, 34.0, b.2 - 16.0, Block(V(26.0, 7.0, 0.9), 0.7), Carton);
+        loose!(from, Prop::Carton);
+        // It always gets up again.
+        let from = v.len();
+        let d = V(125.0, 12.0, -14.0);
+        put!(d.0, d.1, d.2, Ball(12.0), Glaze(0xe0523f));
+        put!(d.0, d.1 + 17.0, d.2, Ball(8.6), Glaze(0xe0523f));
+        put!(d.0, d.1 + 16.4, d.2 + 3.4, Egg(V(6.4, 6.0, 5.8)), Glaze(0xfff0dc));
+        for s in [-1.0f32, 1.0] {
+            put!(d.0 + s * 2.4, d.1 + 17.6, d.2 + 8.7, Egg(V(0.95, 1.3, 0.7)), Paint(0x33261c));
+            put!(d.0 + s * 4.1, d.1 + 14.7, d.2 + 7.5, Egg(V(1.3, 0.9, 0.7)), Paint(0xf28aa0));
+            put!(d.0 + s * 6.2, d.1 + 24.2, d.2 - 0.6, Ball(3.2), Glaze(0xe0523f));
+        }
+        put!(d.0, d.1 + 14.9, d.2 + 9.1, Egg(V(0.9, 0.65, 0.6)), Paint(0xe9785c));
+        put!(d.0, d.1 - 0.2, d.2 + 5.6, Egg(V(7.2, 7.4, 6.8)), Glaze(0xf7c948));
+        loose!(from, Prop::Doll);
+        // A tower that asks for it.
+        for (i, (x, y, turn, c)) in [(12.0, 7.9, 0.10, 0x3f7f8c), (26.6, 7.9, -0.12, 0xf7c948), (19.0, 20.9, 0.16, 0xe9785c)].into_iter().enumerate() {
+            v.push(Thing { turn, part: Prop::BLOCKS[i] as u8, ..Thing::new(V(x, y, -22.0), Block(V(6.5, 6.5, 6.5), 1.1), Toy(c)) });
+        }
         // The rug.
         put!(-22.0, 0.6, 6.0, Post(1.4, 64.0, 1.3), Rug);
 
@@ -219,8 +367,10 @@ impl Diorama {
         put!(256.0, 60.0, -6.0, Post(56.0, 9.0, 1.0), Rope);
         put!(180.0, 56.8, 0.0, Post(5.0, 39.0, 4.6), Cloth(0x3f7f8c));
         put!(254.0, 116.8, 0.0, Post(5.0, 41.0, 4.6), Cloth(0x3f7f8c));
+        let bob = v.len();
         put!(222.0, 112.0, 12.0, Stick(V(0.0, -9.0, 0.0), 0.7, 0.7), Paint(0xf4efe2));
         put!(222.0, 97.0, 12.0, Ball(7.0), Cloth(0xf7c948));
+        loose!(bob, Prop::Bob);
 
         shrink(&mut v[from..], V(250.0, 0.0, -4.0), SMALL);
 
@@ -243,7 +393,18 @@ impl Diorama {
             shrink(t, V(70.0, 0.0, -62.0), CHEST_SMALL);
         }
         v.append(&mut leaves);
-        Diorama { all: v.into_iter().map(|t| (t, t.reach())).collect(), night }
+        Diorama { all: v.into_iter().map(|t| (t, t.reach())).collect(), night, lamp }
+    }
+
+    /// Only the cushion, as it was before it was made smaller: for the corner of the bar.
+    pub fn bed() -> Diorama {
+        let mut d = Diorama::model(false, false);
+        d.all.retain(|(t, _)| t.part == BED);
+        for (t, reach) in &mut d.all {
+            shrink(std::slice::from_mut(t), V(-212.0, 0.0, 0.0), 1.0 / SMALL);
+            *reach = t.reach();
+        }
+        d
     }
 
     /// The nearest of `among`, and how far it is.
@@ -340,6 +501,10 @@ impl Diorama {
                 let braid = (r * 1.9).sin() * 0.10 + (q.2.atan2(q.0) * r * 0.55 + (r * 0.6).floor() * 1.7).sin() * 0.06;
                 (rgb(c).map(|v| v * (0.95 + braid)), 0.0, 0.0)
             }
+            Of::Soil => {
+                let root = (1.0 - ((q.0 * 0.9 + (q.1 * 0.7).sin() * 1.6).sin().abs() * 5.0)).clamp(0.0, 1.0) * (noise(p * 0.3) > 0.5) as u8 as f32;
+                (blend(rgb(0x5e402a).map(|v| v * (1.0 + grain(1.6) * 0.7)), rgb(0xcbb08a), root * 0.6), 0.0, 0.0)
+            }
             Of::Rope => {
                 let k = q.1 * 1.75 + q.2.atan2(q.0) * 0.5;
                 n.1 += k.cos() * 0.75;
@@ -365,8 +530,23 @@ impl Diorama {
                 let paw = if front { print(x / 7.0, (y - 15.0) / 7.0, 0.08) } else { 0.0 };
                 (blend(blend(c, rgb(0xf7c948), rim), rgb(0xfbf1dc), paw), 0.2, 0.0)
             }
+            Of::Carton => {
+                let front = t.at.2 > -20.0 && n.2 > 0.5;
+                let tape = if front { ((q.0 - 13.0).abs() - 3.4).max(4.0 - q.1) } else { 1.0 };
+                let paw = if front { print((q.0 + 9.0) / 7.5, (q.1 + 0.5) / 7.5, 0.08) } else { 0.0 };
+                // Ribs of the paper inside.
+                let rib = (p.0 * 1.3 + p.2 * 1.3).sin() * 0.02;
+                let c = rgb(0xcf9a62).map(|v| v * (1.0 + rib + grain(0.8) * 0.07));
+                (blend(blend(c, rgb(0xe6c58f), (0.5 - tape).clamp(0.0, 1.0)), rgb(0x8f5f35), paw * 0.85), 0.03, 0.0)
+            }
+            Of::Toy(c) => {
+                let face = q.0.abs().max(q.1.abs()) < 6.2 && q.2 > 5.5;
+                let edge = q.0.abs().max(q.1.abs()) > 4.9;
+                let paw = if face { print(q.0 / 3.7, (q.1 + 0.3) / 3.7, 0.12) } else { 0.0 };
+                (blend(blend(rgb(0xf6e3bf), rgb(c), (edge || !face) as u8 as f32), rgb(c), paw).map(|v| v * (1.0 + grain(0.9) * 0.05)), 0.16, 0.0)
+            }
             Of::Print => (blend(rgb(0xfbf1dc), rgb(0xe9785c), print(q.0 / 9.0, (q.1 + 1.0) / 9.0, 0.06)), 0.1, 0.0),
-            Of::Lamp => (rgb(if self.night { 0xffe2a0 } else { 0xfdf3dc }), 0.2, if self.night { 1.0 } else { 0.12 }),
+            Of::Lamp => (rgb(if self.night && self.lamp { 0xffe2a0 } else { 0xfdf3dc }), 0.2, if self.night && self.lamp { 1.0 } else { 0.12 }),
             Of::Sky => {
                 let (c, wx, wy) = PANE;
                 let (x, y) = ((p.0 - c.0) / wx, (p.1 - c.1) / wy);
@@ -449,10 +629,11 @@ impl Diorama {
             add([0.12, 0.16, 0.30], n.dot(key).max(0.0) * self.lit(all, out, key, 300.0, 7.0));
             add([0.30, 0.42, 0.85], sunny * 0.75);
             let to = SHELF + V(2.0, 17.5, 10.0) - p;
+            let burns = self.lamp as u8 as f32;
             let d = to.len();
             let l = to * (1.0 / d);
             let near = if d < 14.0 { 1.0 } else { self.lit(all, out, l, d - 12.0, 9.0) };
-            let k = 1.0 / (1.0 + (d / 125.0).powi(2));
+            let k = burns / (1.0 + (d / 125.0).powi(2));
             add([1.45, 0.92, 0.42], k * (0.25 + 0.75 * n.dot(l).max(0.0)) * near + k * 0.16 * open);
             spark += shine(l) * near * k;
         } else {
@@ -473,11 +654,84 @@ impl Diorama {
         [v[0], v[1], v[2], 1.0]
     }
 
-    /// Premultiplied blue, green, red, alpha of the whole room.
-    pub fn picture(&self, scale: f32, looks: usize) -> (usize, usize, Vec<u8>) {
-        let (w, h) = ((WIDE * scale).round() as usize, (HIGH * scale).round() as usize);
+    /// The whole room without what comes loose.
+    pub fn room(&self, scale: f32, looks: usize) -> Picture {
+        let fixed = |t: &Thing| t.part == FIXED;
+        self.view((LEFT, TOP, WIDE, HIGH), scale, looks, fixed, fixed)
+    }
+    /// All there is.
+    pub fn picture(&self, scale: f32, looks: usize) -> Picture {
+        self.view((LEFT, TOP, WIDE, HIGH), scale, looks, |_| true, |_| true)
+    }
+    /// What comes loose, each thing by itself in its place on the sheet, lit where it stands.
+    pub fn loose(&self, scale: f32, looks: usize) -> Picture {
+        let (w, h) = props::sheet();
+        sheet(
+            w,
+            h,
+            scale,
+            Prop::ALL.iter().filter(|p| **p != Prop::Ball).map(|p| {
+                let part = *p as u8;
+                // Without the shadows of its neighbours: it will not always stand beside them.
+                (p.cell(), self.view(p.frame(), scale, looks, |t| t.part == part, |t| t.part == FIXED || t.part == part))
+            }),
+        )
+    }
+    /// What is left of the things that break, every piece where it was when they were whole.
+    pub fn bits(&self, scale: f32, looks: usize) -> Picture {
+        let (all, (w, h)) = props::bits();
+        sheet(
+            *w,
+            *h,
+            scale,
+            all.iter().map(|b| {
+                let part = b.what as u8;
+                let brittle = |t: &Thing| matches!(t.of, Of::Glaze(_) | Of::Lamp) || b.what == Prop::Portrait && t.of != Of::Print;
+                let mut v: Vec<Thing> = self.all.iter().map(|t| t.0).filter(|t| t.part == FIXED || t.part == part && brittle(t) == b.piece.is_some()).collect();
+                if let Some(i) = b.piece {
+                    v.iter_mut().filter(|t| t.part == part).for_each(|t| t.cut = Some((b.what, i)));
+                } else if let Some((c, r, h)) = vessel(b.what).filter(|_| b.what.potted()) {
+                    // The soil keeps the shape of the pot for a while.
+                    v.push(Thing { part, ..Thing::new(c + V(0.0, h * 0.1, 0.0), Shape::Egg(V(r * 0.78, h * 0.85, r * 0.78)), Of::Soil) });
+                }
+                // What is left of the lamp does not burn.
+                let d = Diorama { all: v.into_iter().map(|t| (t, t.reach())).collect(), night: self.night, lamp: self.lamp && b.what != Prop::Lamp };
+                (b.cell, d.view(b.frame, scale, looks, |t| t.part == part, |_| true))
+            }),
+        )
+    }
+    /// The shadow each of them throws on the room: black, as dense as it is dark there.
+    pub fn shades(&self, scale: f32, looks: usize) -> Picture {
+        let (w, h) = props::shade_sheet();
+        let fixed = |t: &Thing| t.part == FIXED;
+        sheet(
+            w,
+            h,
+            scale,
+            Prop::ALL.iter().filter(|p| **p != Prop::Ball).map(|p| {
+                let part = *p as u8;
+                let (w, h, bare) = self.view(p.shade_frame(), scale, looks, fixed, fixed);
+                let mut with = self.view(p.shade_frame(), scale, looks, fixed, |t| t.part == FIXED || t.part == part).2;
+                let sum = |d: &[u8]| d[0] as f32 + d[1] as f32 + d[2] as f32;
+                for (i, (d, b)) in with.chunks_mut(4).zip(bare.chunks(4)).enumerate() {
+                    // Fades towards the ends of the cell, where a long shadow would be cut off. Never black: right behind a
+                    // thing no light comes, but one sees that only while the thing swings.
+                    let near = |i: usize, n: usize| (i.min(n - 1 - i) as f32 / scale / 16.0).min(1.0);
+                    let soft = near(i % w, w) * near(i / w, h);
+                    let dark = ((1.0 - (sum(d) + 1.0) / (sum(b) + 1.0)) * soft * (2.0 - soft)).min(0.42);
+                    d.copy_from_slice(&[0, 0, 0, if b[3] > 0 { (dark.clamp(0.0, 1.0) * 255.0) as u8 } else { 0 }]);
+                }
+                (p.shade_cell(), (w, h, with))
+            }),
+        )
+    }
+
+    /// A part of it, `left, top, width, height`: what can be seen, and what throws shadows.
+    fn view(&self, (left, top, wide, high): (f32, f32, f32, f32), scale: f32, looks: usize, seen: impl Fn(&Thing) -> bool, there: impl Fn(&Thing) -> bool) -> Picture {
+        let (w, h) = ((wide * scale).round() as usize, (high * scale).round() as usize);
         let mut dots = vec![0u8; w * h * 4];
-        let all: Vec<u16> = (0..self.all.len() as u16).collect();
+        let pick = |of: &dyn Fn(&Thing) -> bool| -> Vec<u16> { (0..self.all.len() as u16).filter(|i| of(&self.all[*i as usize].0)).collect() };
+        let (seen, all) = (pick(&seen), pick(&there));
         const TILE: usize = 16;
         let strips = std::sync::Mutex::new(dots.chunks_mut(w * 4 * TILE).enumerate());
         let next = || strips.lock().ok().and_then(|mut s| s.next());
@@ -485,10 +739,10 @@ impl Diorama {
             while let Some((row, dots)) = next() {
                 for tx in (0..w).step_by(TILE) {
                     let mid = |t: usize| (t as f32 + TILE as f32 / 2.0) / scale;
-                    let (cx, cy) = (LEFT + mid(tx), TOP - mid(row * TILE));
+                    let (cx, cy) = (left + mid(tx), top - mid(row * TILE));
                     let half = TILE as f32 * 0.71 / scale;
                     let (s, c) = ABOVE.sin_cos();
-                    let here: Vec<u16> = all
+                    let here: Vec<u16> = seen
                         .iter()
                         .copied()
                         .filter(|i| {
@@ -496,12 +750,15 @@ impl Diorama {
                             (t.at.0 - cx).hypot(t.at.1 * c - t.at.2 * s - cy) < r + half
                         })
                         .collect();
+                    if here.is_empty() {
+                        continue;
+                    }
                     for y in 0..dots.len() / (w * 4) {
                         for x in tx..(tx + TILE).min(w) {
                             let mut sum = [0.0f32; 4];
                             for k in 0..looks * looks {
                                 let o = |i: usize| (i as f32 + 0.5) / looks as f32;
-                                let v = self.look(LEFT + (x as f32 + o(k % looks)) / scale, TOP - ((row * TILE + y) as f32 + o(k / looks)) / scale, &here, &all);
+                                let v = self.look(left + (x as f32 + o(k % looks)) / scale, top - ((row * TILE + y) as f32 + o(k / looks)) / scale, &here, &all);
                                 (0..4).for_each(|i| sum[i] += v[i]);
                             }
                             let i = (y * w + x) * 4;
@@ -516,6 +773,20 @@ impl Diorama {
         std::thread::scope(|t| (0..4).for_each(|_| drop(t.spawn(work))));
         (w, h, dots)
     }
+}
+/// Pictures side by side on one sheet, each at its cell.
+fn sheet(wide: f32, high: f32, scale: f32, all: impl Iterator<Item = ((f32, f32), Picture)>) -> Picture {
+    let (w, h) = ((wide * scale).ceil() as usize, (high * scale).ceil() as usize);
+    let mut dots = vec![0u8; w * h * 4];
+    for ((x, y), (pw, ph, from)) in all {
+        let (x, y) = ((x * scale).round() as usize, (y * scale).round() as usize);
+        for row in 0..ph.min(h - y) {
+            let n = pw.min(w - x) * 4;
+            let to = ((y + row) * w + x) * 4;
+            dots[to..to + n].copy_from_slice(&from[row * pw * 4..row * pw * 4 + n]);
+        }
+    }
+    (w, h, dots)
 }
 
 fn rgb(c: u32) -> Rgb {

@@ -3,20 +3,32 @@ mod antics;
 mod app;
 mod breed;
 mod cat;
+mod clockwork;
 mod config;
 mod diorama;
+mod faces;
+mod follow;
 mod guests;
+mod icons;
 mod layer;
 mod life;
+mod menu;
+mod mind;
+mod nest;
 mod pen;
 mod plug;
 mod pose;
+mod props;
 mod room;
 mod sheet;
 mod skits;
 mod solid;
 mod sys;
+mod temper;
+mod toybox;
 mod toys;
+mod ware;
+mod words;
 mod world;
 
 use windows::core::*;
@@ -29,11 +41,13 @@ const HELP: &str = "purrch [option]
   --settings     the same
   --quit         call the cat in
   --sleep        to sleep, until somebody wakes it; --visit somebody drops by;
-                 --stroll a walk in front of the bar
+                 --stroll a walk in front of the bar; --faces all it can do, to choose from;
+                 --toys the toy box; --hide behind the icon of an app
+  --mind         what it is like, and what it has learned from you
   --plug         tell Smooth about it, as an add-on; --unplug takes that back
   --plugin       how Smooth starts it: no tray icon, and it ends with Smooth
   --quiet        only the cat, without its room
-  --draw FOLDER  pictures of all breeds and poses
+  --draw FOLDER [menus]  pictures of all breeds and poses, or only of the menus
   --draw-room FOLDER [fine] [day|night]  the playroom
   --version";
 
@@ -69,11 +83,26 @@ fn main() {
             app::call(app::QUIT);
             Ok(())
         }
-        "--sleep" | "--visit" | "--stroll" => {
-            app::call([app::SLEEP, app::VISIT, app::STROLL][["--sleep", "--visit", "--stroll"].iter().position(|a| *a == first).unwrap()]);
+        "--sleep" | "--visit" | "--stroll" | "--faces" | "--toys" | "--hide" => {
+            app::call(
+                [app::SLEEP, app::VISIT, app::STROLL, app::FACES, app::TOYS, app::HIDE][["--sleep", "--visit", "--stroll", "--faces", "--toys", "--hide"].iter().position(|a| *a == first).unwrap()],
+            );
+            Ok(())
+        }
+        "--mind" => {
+            println!("{}", config::mind().map_or_else(|| "It has not met you yet.".into(), |m| m.tell()));
             Ok(())
         }
         "--plug" | "--unplug" => plug::plug(first == "--plug").map_err(|e| Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())),
+        "--draw" if args.get(2).is_some_and(|a| a == "menus") => room::Room::draw(&args[1])
+            .and_then(|_| room::Room::stills(&args[1]))
+            .and_then(|_| menu::Menu::draw(&args[1]))
+            .and_then(|_| faces::Faces::draw(&args[1]))
+            .and_then(|_| toybox::Toybox::draw(&args[1])),
+        "--draw" if args.get(2).is_some_and(|a| a == "breeds") => sheet::models(&args[1]),
+        "--draw" if args.get(2).is_some_and(|a| a == "memes") => sheet::famous(&args[1]),
+        "--draw" if args.get(2).is_some_and(|a| a == "lying") => sheet::lies(&args[1]),
+        "--draw" if args.get(2).is_some_and(|a| a == "hiding") => sheet::hiding(&args[1]),
         "--draw" => sheet::all(args.get(1).map_or(".", |s| s.as_str())),
         "--draw-room" => sheet::rooms(args.get(1).map_or(".", |s| s.as_str()), args.iter().any(|a| a == "fine"), ["day", "night"].into_iter().find(|n| args.iter().any(|a| a == n))),
         "--version" => {

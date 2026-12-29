@@ -16,7 +16,35 @@ pub enum Kind {
     /// Soap bubbles, a whole swarm.
     Bubbles,
 }
+/// What the cat makes of somebody who drops by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Manner {
+    /// After it!
+    Hunts,
+    /// It would rather keep its distance.
+    Wary,
+    Fond,
+    /// Together, or at least it thinks so.
+    Plays,
+}
 impl Kind {
+    /// The three ways in which it may go.
+    pub fn manners(self) -> [Manner; 3] {
+        match self {
+            // Runs from the mouse, or sits down with it, nose to nose.
+            Kind::Mouse => [Manner::Hunts, Manner::Wary, Manner::Fond],
+            // Lets it sit on its nose, or turns after it until it falls over.
+            Kind::Butterfly => [Manner::Hunts, Manner::Fond, Manner::Plays],
+            // Lies down and dreams, or dances.
+            Kind::Firefly => [Manner::Hunts, Manner::Fond, Manner::Plays],
+            // Only chatters at it, or sings along.
+            Kind::Bird => [Manner::Hunts, Manner::Wary, Manner::Plays],
+            // Backs away from it, or puts its chin down, and up it climbs.
+            Kind::Ladybug => [Manner::Hunts, Manner::Wary, Manner::Fond],
+            // Jumps whenever one bursts, or waits for one with its nose.
+            Kind::Bubbles => [Manner::Hunts, Manner::Wary, Manner::Fond],
+        }
+    }
     pub const ALL: [Kind; 6] = [Kind::Mouse, Kind::Butterfly, Kind::Firefly, Kind::Bird, Kind::Ladybug, Kind::Bubbles];
     pub fn flies(self) -> bool {
         matches!(self, Kind::Butterfly | Kind::Firefly | Kind::Bubbles)
@@ -98,6 +126,16 @@ impl Guest {
         self.held = 0.0;
         self.rest = 0.0;
     }
+    /// The bubble that is nearest to `x` comes down to there, by so much.
+    pub fn sink(&mut self, x: f32, to: (f32, f32), by: f32) {
+        let (gx, gy) = (self.x, self.y);
+        let near = |b: &(f32, f32, f32)| (gx + b.0 - x).abs();
+        if let Some(b) = self.swarm.iter_mut().filter(|b| b.2 > 0.0).min_by(|a, b| near(a).total_cmp(&near(b))) {
+            let (dx, dy) = (to.0 - gx - b.0, to.1 - gy - b.1);
+            let k = by / dx.hypot(dy).max(by);
+            (b.0, b.1) = (b.0 + dx * k, b.1 + dy * k);
+        }
+    }
     /// The middle of it, or of the nearest bubble.
     pub fn target(&self, x: f32) -> (f32, f32) {
         let left = self.swarm.iter().filter(|b| b.2 > 0.0).min_by(|a, b| (self.x + a.0 - x).abs().total_cmp(&(self.x + b.0 - x).abs()));
@@ -128,6 +166,12 @@ impl Guest {
         let d = self.x - cat.0;
         match self.kind {
             Kind::Mouse => self.scurry(dt, ground, d, after, s, dice),
+            Kind::Ladybug if !self.off && self.held > 0.0 => {
+                // On the head of the cat, which sees to it where that is.
+                self.held -= dt;
+                self.stride += dt * 0.6;
+                self.off = self.held <= 0.0;
+            }
             Kind::Ladybug if !self.off => {
                 self.rest -= dt;
                 if self.rest < 0.0 {
@@ -430,6 +474,6 @@ pub fn paint(pen: &Pen, g: &Guest, s: f32, t: f32) {
         }
     }
     let (scale, x, y) = pen.place();
-    let p = render(&Scene { bones: &bones, scale, at: (x, y), fur: 0.0, over_edge: None }, &Coat(g.kind));
+    let p = render(&Scene { bones: &bones, scale, at: (x, y), fur: 0.0, bristle: 0.0, stands: |_| 0.0, over_edge: None }, &Coat(g.kind));
     pen.dots(p.x, p.y, p.w, p.h, &p.dots);
 }

@@ -4,6 +4,9 @@
 //! Space as the viewer sees it: x to the right, y up, z towards the eye.
 use std::ops::{Add, Mul, Sub};
 
+#[cfg(target_arch = "x86_64")]
+mod wide;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct V(pub f32, pub f32, pub f32);
 impl Add for V {
@@ -89,7 +92,7 @@ fn oval(x: f32, y: f32, a: f32, b: f32) -> f32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Bone {
     pub a: V,
-    along: V,
+    pub along: V,
     /// One over the square of its length.
     inv: f32,
     pub ra: f32,
@@ -214,9 +217,14 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 const JOINT: f32 = 5.0;
 
 fn field(bones: &[Bone], p: V) -> f32 {
+    felt(bones, p, |_, _| {})
+}
+/// The same, and `each` hears of every bone and how far it is.
+fn felt<'a>(bones: &'a [Bone], p: V, mut each: impl FnMut(&'a Bone, f32)) -> f32 {
     let (mut trunk, mut out, mut limb, mut own) = (1e3f32, 1e3f32, 0u8, 1e3f32);
     for b in bones {
         let d = b.far(p);
+        each(b, d);
         if b.limb == 0 {
             trunk = melt(trunk, d, b.soft);
         } else if b.limb == limb {
@@ -234,10 +242,27 @@ fn field(bones: &[Bone], p: V) -> f32 {
     out.min(trunk)
 }
 
-fn hash(x: i32, y: i32, z: i32) -> f32 {
+fn stir(x: i32, y: i32, z: i32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
     h = (h ^ h >> 13).wrapping_mul(0x5bd1_e995);
-    ((h ^ h >> 15) & 0xffff) as f32 / 65535.0
+    h ^ h >> 15
+}
+fn hash(x: i32, y: i32, z: i32) -> f32 {
+    (stir(x, y, z) & 0xffff) as f32 / 65535.0
+}
+/// Locks of standing hair, about one wide: pointed, each with a place and a length of its own. How high they are here, 0 to 1.
+fn locks(q: V) -> f32 {
+    let [x, y, z] = [q.0 - 0.5, q.1 - 0.5, q.2 - 0.5].map(below);
+    let mut high = 0.0f32;
+    for i in 0..8 {
+        let (x, y, z) = (x + (i & 1), y + (i >> 1 & 1), z + (i >> 2));
+        let h = stir(x, y, z);
+        let part = |s: u32| (h >> s & 255) as f32 / 255.0 * 0.7 + 0.15;
+        let d = (q - V(x as f32 + part(0), y as f32 + part(8), z as f32 + part(16))).len();
+        let long = 0.66 + (h >> 24) as f32 / 750.0;
+        high = high.max(long * (1.0 - d / 0.86));
+    }
+    high
 }
 /// Smooth chance in space, 0 to 1.
 pub fn noise(p: V) -> f32 {
@@ -254,6 +279,11 @@ pub trait Skin: Sync {
     fn colour(&self, b: &Bone, p: V) -> Rgb;
     /// Eyes and the like, drawn over the colour; the second says how much it shines by itself.
     fn face(&self, p: V, under: Rgb) -> (Rgb, f32);
+    /// Where the hair grows out of the skin whose lock is at `p`, `d` above it, in a space that moves with the body; and how long it is there, 0 to 1.
+    /// Two kinds may grow in one place.
+    fn comb(&self, _: &Bone, p: V, _: f32) -> [(V, f32); 2] {
+        [(p, 0.0); 2]
+    }
 }
 
 pub struct Scene<'a> {
@@ -265,8 +295,21 @@ pub struct Scene<'a> {
     pub at: (f32, f32),
     /// How much the surface is ruffled.
     pub fur: f32,
+    /// How far the hair stands up, and how much of that at most on each part, 0 to 1. Hair keeps away from parts with 0, but not from those below it.
+    pub bristle: f32,
+    pub stands: fn(u8) -> f32,
     /// Only these parts show below y = 0.
     pub over_edge: Option<fn(u8) -> bool>,
+}
+/// Where on the picture one looks, and from which depth on.
+type Ray = (f32, f32, f32);
+/// The colour found there, and how deep it lies.
+type Seen = ([f32; 4], f32);
+impl Scene<'_> {
+    /// How far around a bone there is something to see.
+    fn around(&self, b: &Bone) -> f32 {
+        self.fur + self.bristle * (self.stands)(b.part).max(0.0) + 1.5 / self.scale
+    }
 }
 /// Premultiplied blue, green, red, alpha, and where its corner goes.
 #[derive(Clone, Debug, Default)]
@@ -279,7 +322,19 @@ pub struct Picture {
 }
 
 pub fn render(s: &Scene, skin: &impl Skin) -> Picture {
-    let reach = s.fur + 1.5 / s.scale;
+    #[cfg(target_arch = "x86_64")]
+    let wide = wide::can();
+    #[cfg(not(target_arch = "x86_64"))]
+    let wide = false;
+    render_as(s, skin, wide)
+}
+/// With many looks at once, or one by one.
+pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
+    // Hair that stands is looked at one by one.
+    let wide = wide && s.bristle <= 0.05;
+    // Hair stands only where there is any.
+    let around = |b: &Bone| s.around(b);
+    let reach = s.bones.iter().map(around).fold(0.0, f32::max);
     let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
     for b in s.bones {
         for (p, r) in [(b.a, b.ra), (b.a + b.along, b.rb)] {
@@ -299,42 +354,63 @@ pub fn render(s: &Scene, skin: &impl Skin) -> Picture {
     let tile = ((s.scale * 12.0).round() as usize).clamp(4, 16);
     let strips: Vec<_> = dots.chunks_mut(w * 4 * tile).enumerate().collect();
     // A large picture is worth a few threads.
-    let hands = if w * h > 30_000 { 4 } else { 1 };
+    let hands = if w * h > if s.bristle > 0.05 { 6_000 } else { 30_000 } { 4 } else { 1 };
     let strip = |(row, dots): (usize, &mut [u8])| {
         let (mut near, mut paws, mut line): (Vec<Bone>, Vec<Bone>, Vec<Bone>) = (vec![], vec![], vec![]);
+        let (mut rays, mut seen): (Vec<Ray>, Vec<Seen>) = (vec![], vec![]);
         let ty = row * tile;
         let high = tile.min(h - ty);
         // What one look at the middle of each dot finds, with one row more above and below.
         let mut middle = vec![([0.0f32; 4], f32::MIN); w * (high + 2)];
         for pass in 0..2 {
             for tx in (0..w).step_by(tile) {
-                let wide = tile.min(w - tx);
+                let broad = tile.min(w - tx);
                 let (first, rows) = if pass == 0 { (-1i32, high as i32 + 1) } else { (0, high as i32) };
                 // In the second pass only what differs from its neighbours is looked at again.
+                // Between hairs everything differs a little, and nobody sees it.
+                let much = if s.bristle > 0.05 { 0.24 } else { 0.085 };
                 let rough = |x: usize, y: i32| {
                     let at = |x: usize, y: i32| middle[(y + 1) as usize * w + x];
                     let c = at(x, y);
-                    [at(x.saturating_sub(1), y), at((x + 1).min(w - 1), y), at(x, y - 1), at(x, y + 1)].iter().any(|o| (0..4).any(|i| (c.0[i] - o.0[i]).abs() > if i == 3 { 0.02 } else { 0.085 }))
+                    [at(x.saturating_sub(1), y), at((x + 1).min(w - 1), y), at(x, y - 1), at(x, y + 1)].iter().any(|o| (0..4).any(|i| (c.0[i] - o.0[i]).abs() > if i == 3 { 0.02 } else { much }))
                 };
-                let again: Vec<(usize, i32)> = if pass == 0 { vec![] } else { (first..rows).flat_map(|y| (tx..tx + wide).map(move |x| (x, y))).filter(|p| n == 2 && rough(p.0, p.1)).collect() };
+                let again: Vec<(usize, i32)> = if pass == 0 { vec![] } else { (first..rows).flat_map(|y| (tx..tx + broad).map(move |x| (x, y))).filter(|p| n == 2 && rough(p.0, p.1)).collect() };
                 if pass == 0 || !again.is_empty() {
                     let (cx, cy) = ((x0 as f32 + tx as f32 + tile as f32 / 2.0 - s.at.0) / s.scale, -(y0 as f32 + ty as f32 + tile as f32 / 2.0 - s.at.1) / s.scale);
                     let half = (tile as f32 * 0.71 + 1.0) / s.scale;
                     near.clear();
-                    near.extend(s.bones.iter().filter(|b| b.flat_far(cx, cy) < half + b.reach().max(reach)));
+                    near.extend(s.bones.iter().filter(|b| b.flat_far(cx, cy) < half + b.reach().max(around(b))));
                     paws.clear();
                     if let Some(f) = s.over_edge {
                         paws.extend(near.iter().filter(|b| f(b.part)));
                     }
                 }
-                let mut see = |x: usize, y: i32, dx: f32, dy: f32, from: f32| {
-                    let px = (x0 as f32 + x as f32 + dx - s.at.0) / s.scale;
-                    let py = -(y0 as f32 + ty as f32 + y as f32 + dy - s.at.1) / s.scale;
-                    let bones = if s.over_edge.is_some() && py < 0.0 { &paws } else { &near };
+                // From where on the picture, and from which depth on.
+                let ray = |x: usize, y: i32, dx: f32, dy: f32, from: f32| ((x0 as f32 + x as f32 + dx - s.at.0) / s.scale, -(y0 as f32 + ty as f32 + y as f32 + dy - s.at.1) / s.scale, from);
+                rays.clear();
+                seen.clear();
+                if pass == 0 {
+                    if near.is_empty() {
+                        continue;
+                    }
+                    rays.extend((first..rows).flat_map(|y| (tx..tx + broad).map(move |x| (x, y))).map(|(x, y)| ray(x, y, 0.5, 0.5, f32::MAX)));
+                } else {
+                    for &(x, y) in &again {
+                        // Nothing here is much nearer than what lies around it.
+                        let from = (0..3).flat_map(|dy| (x.saturating_sub(1)..(x + 2).min(w)).map(move |x| (dy, x))).fold(f32::MIN, |m, (dy, x)| m.max(middle[(y as usize + dy) * w + x].1))
+                            + 1.5
+                            + 0.8 / s.scale;
+                        rays.extend([(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| ray(x, y, dx, dy, from)));
+                    }
+                }
+                let below = |py: f32| s.over_edge.is_some() && py < 0.0;
+                let mut see = |(px, py, from): (f32, f32, f32)| {
+                    let bones = if below(py) { &paws } else { &near };
                     line.clear();
                     let mut hit = false;
                     for b in bones {
                         let d = b.flat_far(px, py);
+                        let reach = around(b);
                         hit |= d < reach;
                         if d < b.reach().max(reach) {
                             line.push(*b);
@@ -346,25 +422,34 @@ pub fn render(s: &Scene, skin: &impl Skin) -> Picture {
                         ([0.0; 4], f32::MIN)
                     }
                 };
-                if pass == 0 {
-                    if !near.is_empty() {
-                        for y in first..rows {
-                            for x in tx..tx + wide {
-                                middle[(y + 1) as usize * w + x] = see(x, y, 0.5, 0.5, f32::MAX);
-                            }
+                if wide {
+                    #[cfg(target_arch = "x86_64")]
+                    {
+                        let (mut line, mut sleek, mut i) = (vec![], vec![], 0);
+                        while i < rays.len() {
+                            // Those above an edge and those below it do not see the same.
+                            let low = below(rays[i].1);
+                            let n = rays[i..].iter().take(8).take_while(|r| below(r.1) == low).count();
+                            // Whoever says `wide` has asked the processor.
+                            unsafe { wide::look8(if low { &paws } else { &near }, s, skin, &rays[i..i + n], fine, &mut line, &mut sleek, &mut seen) };
+                            i += n;
                         }
+                    }
+                } else {
+                    seen.extend(rays.iter().map(|r| see(*r)));
+                }
+                if pass == 0 {
+                    for (i, c) in seen.iter().enumerate() {
+                        middle[i / broad * w + tx + i % broad] = *c;
                     }
                     continue;
                 }
+                let mut fours = again.iter().zip(seen.chunks(4)).peekable();
                 for y in 0..high {
-                    for x in tx..tx + wide {
+                    for x in tx..tx + broad {
                         let mut c = middle[(y + 1) * w + x].0;
-                        if again.contains(&(x, y as i32)) {
-                            // Nothing here is much nearer than what lies around it.
-                            let from =
-                                (0..3).flat_map(|dy| (x.saturating_sub(1)..(x + 2).min(w)).map(move |x| (dy, x))).fold(f32::MIN, |m, (dy, x)| m.max(middle[(y + dy) * w + x].1)) + 1.5 + 0.8 / s.scale;
-                            let four = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| see(x, y as i32, dx, dy, from).0);
-                            c = [0, 1, 2, 3].map(|i| four.iter().map(|f| f[i]).sum::<f32>() / 4.0);
+                        if let Some((_, four)) = fours.next_if(|f| *f.0 == (x, y as i32)) {
+                            c = [0, 1, 2, 3].map(|i| four.iter().map(|f| f.0[i]).sum::<f32>() / 4.0);
                         }
                         let i = (y * w + x) * 4;
                         for (to, from) in [2, 1, 0, 3].into_iter().enumerate() {
@@ -393,13 +478,52 @@ pub fn render(s: &Scene, skin: &impl Skin) -> Picture {
 fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, from: f32) -> ([f32; 4], f32) {
     let (mut top, mut low) = (f32::MIN, f32::MAX);
     for b in bones {
-        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, b.ra.max(b.rb) + s.fur + 0.5);
+        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, b.ra.max(b.rb) + s.fur + s.bristle * (s.stands)(b.part).max(0.0) + 0.5);
         top = top.max(a.max(c) + r);
         low = low.min(a.min(c) - r);
     }
     let fuzzy = s.fur * s.scale > 0.25;
+    let bristles = s.bristle > 0.05;
+    // Any nearer and it would be seen as an edge.
+    let clear = 0.8 / fine + 0.1;
+    // The skin; the locks on it; how long they are here; how high they stand; and how far it is to the skin they grow from.
+    let hairy = |p: V| {
+        let (mut up, mut flat, mut beside, mut own) = (99.0f32, 99.0f32, 99.0f32, None);
+        let d = felt(bones, p, |b, far| {
+            let stands = (s.stands)(b.part);
+            if stands == 0.0 {
+                flat = flat.min(far);
+            } else if stands < 0.0 {
+                beside = beside.min(far);
+            } else if far < up {
+                (up, own) = (far, Some(b));
+            }
+        });
+        // Shorter and shorter towards a face or a paw, without an edge.
+        let there = ((flat - up) / 8.0 + 0.3).clamp(0.0, 1.0);
+        let there = there * there * (3.0 - 2.0 * there);
+        // An ear that lies on the back is no skin for the hair of the back.
+        let base = up + (d - up) * ((beside - up) / 4.0).clamp(0.0, 1.0);
+        let Some(b) = own.filter(|b| there > 0.0 && base < s.bristle * (s.stands)(b.part) + 0.5) else { return (d, d, 0.0, 0.0, d) };
+        let kinds = skin.comb(b, p, base.max(0.0)).map(|k| (k.0, k.1 * there));
+        let long = kinds[0].1.max(kinds[1].1);
+        // Above the longest of them there is nothing to look for.
+        let high = if long < 0.02 {
+            0.0
+        } else if base > s.bristle * long + clear {
+            long
+        } else {
+            kinds.iter().filter(|k| k.1 > 0.02).map(|k| k.1 * locks(k.0)).fold(0.0, f32::max)
+        };
+        let top = base - s.bristle * high;
+        if top < d {
+            (d, top, long, s.bristle * high, base)
+        } else {
+            (d, d, if beside < up { 0.0 } else { long }, 0.0, base)
+        }
+    };
     let solid = |p: V| {
-        let d = field(bones, p);
+        let d = if bristles { hairy(p).1 } else { field(bones, p) };
         if fuzzy && d < s.fur * 2.0 {
             let bare = bones.iter().filter(|b| b.sleek).map(|b| b.far(p)).fold(3.0, f32::min).max(0.0) / 3.0;
             d + bare * s.fur * (noise(p * 0.45) * 0.7 + noise(p * 0.95) * 0.3 - 0.5) * 1.6
@@ -423,7 +547,9 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
         if d < hit {
             break;
         }
-        z -= (d * 0.9).max(least);
+        // Between steep locks the way is not as free as it looks.
+        let free = if bristles && d < s.bristle * 0.7 { 0.5 } else { 0.9 };
+        z -= (d * free).max(least);
     }
     if best < hit {
         // The steps are coarse; the surface is not.
@@ -437,13 +563,25 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
     }
     let p = V(x, y, at);
     let e = 0.35;
-    let n = [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)].iter().fold(V::default(), |n, k| n + *k * field(bones, p + *k * e)).unit();
+    let sides = [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)];
+    let n = if bristles {
+        // Each lock catches the light a little; all of them together still look like one round body.
+        let (skin, locks) = sides.iter().fold((V::default(), V::default()), |n, k| {
+            let (d, h, ..) = hairy(p + *k * e);
+            (n.0 + *k * d, n.1 + *k * h)
+        });
+        (skin.unit() * 0.62 + locks.unit() * 0.38).unit()
+    } else {
+        sides.iter().fold(V::default(), |n, k| n + *k * field(bones, p + *k * e)).unit()
+    };
 
-    // Neighbouring parts share the colour where they meet.
-    let nearest = bones.iter().map(|b| b.far(p)).fold(f32::MAX, f32::min);
+    // Neighbouring parts share the colour where they meet. The tip of a hair is far from its skin, and still not a part of the ear beside it.
+    let hair = if bristles { hairy(p) } else { (0.0, 0.0, 0.0, 0.0, 0.0) };
+    let far = |b: &Bone| b.far(p) - if (s.stands)(b.part) > 0.0 { hair.3 } else { 0.0 };
+    let nearest = bones.iter().map(far).fold(f32::MAX, f32::min);
     let (mut c, mut all) = ([0.0; 3], 0.0);
     for b in bones {
-        let w = 1.0 - (b.far(p) - nearest) / 1.6;
+        let w = 1.0 - (far(b) - nearest) / 1.6;
         if w > 0.22 {
             let own = skin.colour(b, p);
             (0..3).for_each(|i| c[i] += own[i] * w * w);
@@ -451,11 +589,22 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
         }
     }
     let c = c.map(|v| v / all.max(1e-4));
+    // Down between the locks it is dark, and their tips are light: the less, the flatter they lie.
+    let c = if bristles {
+        let (_, _, long, _, d) = hair;
+        let high = s.bristle * long;
+        let tip = (d / high.max(0.5)).clamp(0.0, 1.0);
+        c.map(|v| v * (1.0 + (long * 2.2).min(1.0) * (high / 2.6).min(1.0) * (-0.24 + 0.46 * tip)))
+    } else {
+        c
+    };
     let (c, glow) = skin.face(p, c);
-
-    // A big soft lamp up on the left, and less light where parts meet.
-    let lamp = n.dot(V(-0.46, 0.72, 0.52));
     let open = (field(bones, p + n * 5.0) / 5.0).clamp(0.0, 1.0);
+    (light(c, glow, n, open, alpha), at)
+}
+/// A big soft lamp up on the left, and less light where parts meet.
+fn light(c: Rgb, glow: f32, n: V, open: f32, alpha: f32) -> [f32; 4] {
+    let lamp = n.dot(V(-0.46, 0.72, 0.52));
     let day = (0.5 + 0.5 * lamp).powi(2) * (0.55 + 0.45 * open);
     let shade = 0.70 + 0.40 * day;
     // Dark fur would drown in a dark bar: there the light creeps around its outline.
@@ -466,7 +615,7 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
         let lit = (c[i] * shade + gloss * (1.0 - c[i] * 0.6)).min(1.0);
         (lit + (c[i] - lit) * glow) * alpha
     });
-    ([c[0], c[1], c[2], alpha], at)
+    [c[0], c[1], c[2], alpha]
 }
 
 #[cfg(test)]
@@ -484,7 +633,7 @@ mod tests {
     }
     fn ball() -> Picture {
         let bones = [Bone::new(0, 0, V(0.0, 10.0, 0.0), 10.0, V(0.0, 10.0, 0.0), 10.0, 1.0)];
-        render(&Scene { bones: &bones, scale: 2.0, at: (50.0, 80.0), fur: 0.0, over_edge: None }, &Red)
+        render(&Scene { bones: &bones, scale: 2.0, at: (50.0, 80.0), fur: 0.0, bristle: 0.0, stands: |_| 0.0, over_edge: None }, &Red)
     }
     #[test]
     fn a_ball_is_round() {

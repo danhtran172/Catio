@@ -34,6 +34,8 @@ fn v(p: P) -> Vector2 {
 pub enum Align {
     Left,
     Center,
+    /// In the middle, but from the top down.
+    Below,
 }
 
 type FormatKey = (&'static str, u32, u16, Align);
@@ -63,9 +65,9 @@ impl Studio {
             let f = self.write.CreateTextFormat(&HSTRING::from(font), None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Center | Align::Below => DWRITE_TEXT_ALIGNMENT_CENTER,
             })?;
-            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            f.SetParagraphAlignment(if align == Align::Below { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
             self.formats.borrow_mut().insert(key, f.clone());
             Ok(f)
         }
@@ -154,6 +156,18 @@ impl<'a> Pen<'a> {
             self.rt.SetTransform(&self.at.get());
         }
     }
+    /// Finished dots to take pieces from.
+    pub fn sheet(&self, w: usize, h: usize, dots: &[u8]) -> Option<ID2D1Bitmap> {
+        if dots.len() < w * h * 4 || w * h == 0 {
+            return None;
+        }
+        let how = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
+        unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: w as u32, height: h as u32 }, Some(dots.as_ptr().cast()), w as u32 * 4, &how).ok() }
+    }
+    /// A piece of such a sheet, turned and resized like everything else.
+    pub fn piece(&self, sheet: &ID2D1Bitmap, from: Box2, to: Box2, dense: f32) {
+        unsafe { self.rt.DrawBitmap(sheet, Some(&to.d2d()), dense, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&from.d2d())) }
+    }
     /// An oval that fades to nothing at its edge.
     pub fn haze(&self, x: f32, y: f32, rx: f32, ry: f32, c: Ink) {
         let stop = |at: f32, a: f32| D2D1_GRADIENT_STOP { position: at, color: c.a(c.1 * a).d2d() };
@@ -168,6 +182,19 @@ impl<'a> Pen<'a> {
     pub fn round_box(&self, r: Box2, q: f32, c: Ink) {
         if let Some(b) = self.brush(c) {
             unsafe { self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: q, radiusY: q }, &b) }
+        }
+    }
+    /// From one colour at the top to the other at the bottom.
+    pub fn shade(&self, r: Box2, q: f32, a: Ink, b: Ink) {
+        let stop = |position, c: Ink| D2D1_GRADIENT_STOP { position, color: c.d2d() };
+        unsafe {
+            let brush = self
+                .rt
+                .CreateGradientStopCollection(&[stop(0.0, a), stop(1.0, b)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .and_then(|s| self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v((r.x, r.y)), endPoint: v((r.x, r.bottom())) }, None, &s));
+            if let Ok(brush) = brush {
+                self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: q, radiusY: q }, &brush);
+            }
         }
     }
     pub fn round_edge(&self, r: Box2, q: f32, w: f32, c: Ink) {

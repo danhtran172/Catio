@@ -6,12 +6,11 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Is Alt held down?
 pub fn alt() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
     unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
 }
 pub fn pointer() -> (i32, i32) {
@@ -20,6 +19,44 @@ pub fn pointer() -> (i32, i32) {
         let _ = GetCursorPos(&mut p);
     }
     (p.x, p.y)
+}
+/// Whether a button of the mouse is down, or was since the last call. Anywhere: the bar of Smooth never comes to the front.
+pub fn clicked() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().fold(false, |any, b| any | (unsafe { GetAsyncKeyState(b.0 as i32) } != 0))
+}
+pub fn shift() -> bool {
+    unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
+}
+/// The colour that most of a short row of the screen has.
+pub fn seen(x: i32, y: i32, wide: i32) -> Option<u32> {
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, wide, 1);
+        let was = SelectObject(dc, bitmap.into());
+        let done = BitBlt(dc, 0, 0, wide, 1, Some(screen), x, y, SRCCOPY).is_ok();
+        // Red comes first in there. The middle one of each.
+        let all: Vec<u32> = (0..wide).map(|i| GetPixel(dc, i, 0).0).collect();
+        SelectObject(dc, was);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        let mid = |by: u32| {
+            let mut v: Vec<u32> = all.iter().map(|c| c >> by & 255).collect();
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        (done && !all.contains(&u32::MAX)).then(|| mid(0) << 16 | mid(8) << 8 | mid(16))
+    }
+}
+/// The window that has the keyboard.
+pub fn front() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+pub fn to_front(h: isize) {
+    unsafe {
+        let _ = SetForegroundWindow(HWND(h as _));
+    }
 }
 /// Seconds since anything was touched.
 pub fn idle() -> f32 {
@@ -107,18 +144,13 @@ pub fn look() -> World {
             k,
             covered: covered(&m),
             den: None,
+            nest: None,
+            icons: vec![],
         };
         let here = |h: &HWND| IsWindowVisible(*h).as_bool() && MonitorFromWindow(*h, MONITOR_DEFAULTTONULL) == mon;
 
         // The taskbar of Windows, if it is there and not away by itself.
-        for h in all(w!("Shell_TrayWnd")).into_iter().chain(all(w!("Shell_SecondaryTrayWnd"))).filter(here) {
-            let mut pid = [0; 2];
-            GetWindowThreadProcessId(h, Some(&mut pid[0]));
-            GetWindowThreadProcessId(GetShellWindow(), Some(&mut pid[1]));
-            // Others use the same name for windows of their own.
-            if pid[0] != pid[1] {
-                continue;
-            }
+        for h in taskbars().into_iter().filter(here) {
             if let Some(r) = rect(h).filter(|r| r.right - r.left > r.bottom - r.top && r.bottom >= m.bottom && m.bottom - r.top > (12.0 * k) as i32) {
                 w.floor = r.top as f32;
             }
@@ -189,10 +221,33 @@ pub fn dark() -> bool {
 }
 /// Lamps are lit from evening to morning.
 pub fn night() -> bool {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    !(6..18).contains(&t.wHour)
+    !(6..18).contains(&hour())
+}
+/// By the clock on your wall.
+pub fn hour() -> usize {
+    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize
 }
 /// The lowest window of the bar: what is to be behind it goes below this.
+/// All windows of the bar of Smooth that can be seen.
+pub fn bars() -> Vec<HWND> {
+    all(SMOOTH).into_iter().filter(|h| unsafe { IsWindowVisible(*h).as_bool() }).collect()
+}
+/// Those of Windows, but not what others call the same.
+fn taskbars() -> Vec<HWND> {
+    let of = |h: HWND| {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        pid
+    };
+    let explorer = of(unsafe { GetShellWindow() });
+    let seen = |h: &HWND| unsafe { IsWindowVisible(*h).as_bool() } && of(*h) == explorer;
+    all(w!("Shell_TrayWnd")).into_iter().chain(all(w!("Shell_SecondaryTrayWnd"))).filter(seen).collect()
+}
+/// The parts of them that know their buttons.
+pub fn button_rows() -> Vec<HWND> {
+    let inner = |h: HWND| unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Composition.DesktopWindowContentBridge"), None) };
+    taskbars().into_iter().filter_map(|h| inner(h).ok()).collect()
+}
 pub fn bar_window() -> Option<HWND> {
     let seen = |h: &HWND| unsafe { IsWindowVisible(*h).as_bool() };
     all(SMOOTH).into_iter().filter(seen).last()
@@ -205,6 +260,20 @@ const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 pub fn autostart() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"), RRF_RT_REG_SZ, None, None, None).is_ok() }
 }
+/// The program in a line that starts one.
+fn program(line: &str) -> &str {
+    line.strip_prefix('"').map_or(line, |l| l.split('"').next().unwrap_or(l))
+}
+/// Start with Windows from now on if this is the `first` time, and find the way again after the program has been moved.
+pub fn settle(first: bool) {
+    let mut s = [0u16; 1024];
+    let mut n = size_of_val(&s) as u32;
+    let there = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"), RRF_RT_REG_SZ, None, Some(s.as_mut_ptr() as _), Some(&mut n)).is_ok() };
+    let line = String::from_utf16_lossy(&s[..(n as usize / 2).min(s.len())]);
+    if first && !there || there && !std::path::Path::new(program(line.trim_end_matches('\0'))).exists() {
+        set_autostart(true);
+    }
+}
 pub fn set_autostart(on: bool) {
     unsafe {
         if on {
@@ -214,5 +283,14 @@ pub fn set_autostart(on: bool) {
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn it_reads_which_program_starts() {
+        assert_eq!(super::program("\"D:\\Apps\\[Some Apps]\\purrch.exe\" --quiet"), "D:\\Apps\\[Some Apps]\\purrch.exe");
+        assert_eq!(super::program("C:\\purrch.exe"), "C:\\purrch.exe");
     }
 }
