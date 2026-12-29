@@ -2,7 +2,7 @@
 use crate::breed::{Coat, Ears, Fur};
 use crate::pen::{hull, ink, Ink, Pen, P};
 use crate::pose::Pose;
-use crate::solid::{blend, hyp, noise, render, Bone, Egg, Picture, Rgb, Scene, Shell, Skin, V};
+use crate::solid::{blend, hyp, noise, render, Bone, Egg, Picture, Rgb, Scene, Shell, Skin, LOOSE, V};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -46,10 +46,18 @@ const TUFT: u8 = 7;
 const PAW: u8 = 8;
 const FOOT: u8 = 9;
 const EYE: u8 = 10;
+/// What is not the cat itself: see `Pose::drool`, `loll` and `wheel`.
+const DROOL: u8 = 11;
+const TONGUE: u8 = 12;
+const WHEEL: u8 = 13;
+/// So many strokes has the wheel, and it moves on so often in a second.
+const STROKES: usize = 8;
+const TICKS: f32 = 10.0;
 /// How far an eye is turned away from the nose, and how large it is.
 const ASKEW: f32 = 0.66;
 const R: f32 = 6.0;
 const WATER: Rgb = [0.62, 0.86, 0.98];
+const SPIT: Rgb = [0.36, 0.62, 0.98];
 
 fn rgb(c: u32) -> Rgb {
     [16, 8, 0].map(|s| (c >> s & 255) as f32 / 255.0)
@@ -354,6 +362,38 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
             }
         }
     }
+    let jaw = p.mouth.clamp(0.0, 1.0) * (2.4 + 1.6 * p.gape);
+    if p.drool > 0.02 {
+        // From the lip straight down, whichever way the head is held, with a drop at its end that lags behind.
+        let from = head + skull.at(size[0] * 1.02, -8.6 - jaw * 0.6, 0.0);
+        let long = 26.0 * p.drool;
+        let spot = |s: f32| from + seen(V((l.t * 2.3 - s * 1.6).sin() * 1.1 * s * p.drool, -long * s, 1.4 * s));
+        let thin = 1.45 - 0.45 * p.drool;
+        for (a, b) in [(0.0, 0.34), (0.34, 0.67), (0.67, 1.0)] {
+            bones.push(Bone::new(LOOSE, DROOL, spot(a), if a == 0.0 { 1.7 } else { thin }, spot(b), thin, 0.3).sleek());
+        }
+        let r = 1.5 + 0.9 * p.drool;
+        bones.push(Bone::new(LOOSE, DROOL, spot(1.0), thin, spot(1.0) + seen(V(0.0, -2.0, 0.0)), r, 2.0).sleek());
+    }
+    if p.loll > 0.02 {
+        // Out of the mouth, over the chin and down.
+        let long = 2.6 + 5.2 * p.loll;
+        let (s, c) = 0.16f32.sin_cos();
+        let axes = [skull.at(c, s, 0.0), skull.at(-s, c, 0.0), skull.at(0.0, 0.0, 1.0)];
+        let at = head + skull.at(size[0] * 0.98 + 0.9, -7.6 - jaw * 0.55 - long * 0.72, 0.0);
+        bones.push(Bone::egg(TONGUE, at, Egg { axes, radii: [1.7, long, 3.0 + 0.5 * p.loll] }, 1.0).in_limb(LOOSE + 1).sleek());
+    }
+    if p.wheel > 0.02 {
+        // It hangs before the forehead and always looks at you.
+        let at = head + skull.at(size[0] * 0.7, 11.0, 0.0);
+        let at = V(at.0, at.1, head.2 + size[0] + 7.0);
+        for i in 0..STROKES {
+            let (s, c) = (i as f32 / STROKES as f32 * TAU).sin_cos();
+            let spot = |r: f32| at + V(s * r, c * r, 0.0) * p.wheel;
+            // Each knows which one it is.
+            bones.push(Bone::new(LOOSE + 2, WHEEL, spot(5.0), 1.35 * p.wheel, spot(9.0), 1.35 * p.wheel, 0.05).span(i as f32, i as f32).sleek());
+        }
+    }
     Body { l, bones, trunk, spine, skull, head, size, dot: 1.0 / scale, detail, palms }
 }
 
@@ -386,6 +426,21 @@ fn patch(p: V, x: f32, round: f32, long: f32, wide: f32) -> f32 {
 
 impl Skin for Body<'_> {
     fn colour(&self, bone: &Bone, p: V) -> Rgb {
+        match bone.part {
+            DROOL => return SPIT,
+            TONGUE => {
+                // A line down its middle, and darker where it comes out of the mouth.
+                let q = self.skull.inner(p - bone.a);
+                let groove = (1.0 - step(0.15, 0.6, q.2.abs())) * (1.0 - step(0.45, 0.8, -q.1 / bone.ra));
+                return blend([0.90, 0.42, 0.47], [0.66, 0.24, 0.31], (groove * 0.75).max(step(0.2, 1.0, q.1 / bone.ra)));
+            }
+            WHEEL => {
+                // The one whose turn it is is white, and those before it fade.
+                let ago = ((self.l.t * TICKS).floor() - bone.span.0).rem_euclid(STROKES as f32) / (STROKES - 1) as f32;
+                return blend([1.0; 3], [0.36, 0.36, 0.39], ago);
+            }
+            _ => {}
+        }
         let b = self.l.breed;
         let (base, mark, light) = (rgb(b.base), rgb(b.mark), rgb(b.light));
         let own = bone.part_way(p);
@@ -681,6 +736,10 @@ impl Skin for Body<'_> {
         if q.0 < 1.0 || q.1 > 12.0 || q.dot(q) > 27.0 * 27.0 || self.bones.iter().filter(|b| matches!(b.part, HEAD | EYE)).all(|b| b.far(p) > 1.9) {
             return (under, 0.0);
         }
+        // Nor on what hangs before it. That comes last among the bones.
+        if let Some(b) = self.bones.iter().rev().take_while(|b| b.part >= DROOL).find(|b| b.far(p) < 0.4) {
+            return (under, if b.part == WHEEL { 0.9 } else { 0.25 });
+        }
         let (o, b) = (&self.l.pose, self.l.breed);
         let soft = (self.dot * 0.75).max(0.12);
         let on = |d: f32| (0.5 - d / (soft * 2.0)).clamp(0.0, 1.0);
@@ -732,6 +791,10 @@ impl Skin for Body<'_> {
             }
             let hole = R * (0.52 + 0.30 * o.pupil);
             let gaze = x - o.aside * (R - hole) * 0.95;
+            // Rolled up, there is more white than anything else.
+            let rolled = step(0.45, 1.0, o.aloft);
+            let iris = blend(iris, [0.90, 0.88, 0.87], rolled * 0.85);
+            let rise = y - o.aloft * ((R - hole) * 0.95 + rolled * R * 0.55);
             if eye < 0.95 {
                 // The lid itself, only just to be seen: a round eye under short fur.
                 let much = (1.0 - lid) * (1.0 - 0.7 * glad.clamp(0.0, 1.0) * (1.0 - open));
@@ -746,7 +809,7 @@ impl Skin for Body<'_> {
             // Darker towards its rim and at the top, where the lid throws a shadow.
             let deep = 0.34 * step(R * 0.72, R, r) + 0.14 * (y / R).max(0.0) - 0.12 * (-y / R).max(0.0);
             put(iris.map(|v| (v * (1.0 - deep * self.detail)).min(1.0)), on(r - R) * lid, 1.0);
-            put(black, on(hyp(gaze, y) - hole) * on(y - edge + 1.0) * lid, 0.7);
+            put(black, on(hyp(gaze, rise) - hole) * on(r - R) * on(y - edge + 1.0) * lid, 0.7);
             // The edge of the lid, heavier at the top.
             if !dark {
                 put(line, on((r - R - 0.1).abs() - 0.32) * step(0.0, 5.0, y) * lid * 0.7, 0.2);
@@ -945,6 +1008,9 @@ pub fn paint_cut(pen: &Pen, l: &Look, cut: Option<&dyn Fn(&mut Picture)>) {
         let at = seen(V(-way.sin(), 0.0, way.cos()) * (p.ring * l.face));
         pen.haze(7.0 + at.0, -0.5 - at.1, wide * 1.4, 8.5, Ink(0x000000, 0.30 * l.shadow * (1.0 - p.air / 70.0).max(0.0)));
     }
+    if p.halo > 0.02 && cut.is_none() && !l.behind {
+        halo(pen, l);
+    }
     let (scale, x, y) = pen.place();
     let k = kept(l, scale, (x, y));
     if let Some(cut) = cut.filter(|_| !l.keep) {
@@ -954,6 +1020,30 @@ pub fn paint_cut(pen: &Pen, l: &Look, cut: Option<&dyn Fn(&mut Picture)>) {
     }
     let (dx, dy) = if l.keep { (x.trunc() as i32, y.trunc() as i32) } else { (0, 0) };
     pen.dots(k.x + dx, k.y + dy, k.w, k.h, &k.dots);
+}
+
+/// Light that breaks out behind its head: a burst of rays, and one long beam across.
+fn halo(pen: &Pen, l: &Look) {
+    let (x, y) = crown(l);
+    let (x, y, k) = (x - 9.0 * l.face, y + 32.0, l.pose.halo);
+    for (r, c, a) in [(52.0, 0x8fc4ff, 0.55), (34.0, 0xdcefff, 0.85)] {
+        pen.haze(x, y, r * k, r * k, Ink(c, a * k));
+    }
+    let ray = |a: f32, long: f32, wide: f32, c: Ink| {
+        let (s, c0) = a.sin_cos();
+        pen.fill(&[(x - s * wide, y + c0 * wide), (x + c0 * long, y + s * long), (x + s * wide, y - c0 * wide)], c);
+    };
+    for i in 0..36 {
+        // No two are alike, and they breathe.
+        let by = (i as f32 * 2.4).sin();
+        let a = (i as f32 + by * 0.35) / 36.0 * TAU + l.t * 0.08;
+        ray(a, (42.0 + 13.0 * by + 4.0 * (l.t * 5.0 + i as f32 * 1.7).sin()) * k, 1.5, Ink(0xffffff, 0.8 * k));
+    }
+    for a in [0.0, PI] {
+        ray(a, 76.0 * k, 2.6, Ink(0xbfe0ff, 0.8 * k));
+        ray(a, 72.0 * k, 1.3, Ink(0xffffff, k));
+    }
+    pen.haze(x, y, 24.0 * k, 24.0 * k, Ink(0xffffff, k));
 }
 
 // What floats around a cat.

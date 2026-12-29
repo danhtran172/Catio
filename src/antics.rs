@@ -22,6 +22,8 @@ pub const FLY: f32 = 4.6;
 pub const HUNT: f32 = 4.6;
 /// Seconds for one song of the cat that spins.
 pub const OIIA: f32 = 3.1;
+/// Seconds until the drool has been let down and drawn up again.
+pub const DROOL: f32 = 3.8;
 /// Where the fly is that it wants to catch, as long as there is one: ahead, and down.
 pub fn fly(t: f32) -> Option<(f32, f32)> {
     let x = t % FLY;
@@ -1534,6 +1536,108 @@ fn meme(act: Act, t: f32, base: Pose, sit: Pose) -> Pose {
                 pupil: 0.8,
                 mouth: 0.0,
                 wag: 0.3,
+                ..sit
+            }
+        }
+        Act::Drool => {
+            // Longer and longer. Then it is drawn up again, and it begins anew.
+            let x = t % DROOL;
+            let k = ease(0.15, 0.5, t);
+            let slurp = hold(3.1, 3.25, 3.4, 3.6, x);
+            Pose {
+                front: 0.78,
+                turn: 0.05,
+                head_x: 6.0,
+                head_y: sit.head_y - 1.5 * k - 1.5 * slurp,
+                head_a: 0.03 * (t * 1.3).sin(),
+                nod: -0.12 * k,
+                pupil: 0.62 + 0.6 * k,
+                mouth: (0.72 + 0.06 * (t * 5.0).sin()) * k * (1.0 - 0.75 * slurp),
+                gape: 0.25,
+                lips: -0.35 * k,
+                ear_l: 0.12 * k,
+                ear_r: 0.12 * k,
+                drool: ease(0.3, 2.9, x) * (1.0 - ease(3.1, 3.3, x)),
+                wag: 0.05,
+                ..sit
+            }
+        }
+        Act::Cough => {
+            // Three times, and a look that asks for help.
+            let x = t % 2.3;
+            let hack = [0.1, 0.5, 0.9].iter().map(|a| hold(*a, a + 0.09, a + 0.13, a + 0.34, x)).sum::<f32>();
+            let k = ease(0.0, 0.15, t);
+            Pose {
+                front: 0.75,
+                turn: 0.1,
+                chest_x: 1.0 + 1.5 * hack,
+                chest_y: -28.5 + 1.0 * hack,
+                head_x: 5.0 + 5.5 * hack,
+                head_y: sit.head_y + 1.5 + 4.0 * hack,
+                head_a: -0.12 * k + 0.05 * (t * 31.0).sin() * hack,
+                nod: 0.02 + 0.1 * hack,
+                eye: 1.0 - 0.1 * hack,
+                pupil: 0.3,
+                aside: 0.75 * k,
+                aloft: 0.3 * k,
+                mouth: k * (0.62 + 0.38 * hack),
+                gape: 0.35 * k,
+                loll: k * (0.42 + 0.2 * hack),
+                lips: -0.6 * k,
+                ear_l: 1.15 * k,
+                ear_r: 1.0 * k,
+                wide: 1.0 + 0.03 * hack,
+                high: 1.0 - 0.03 * hack,
+                wag: 0.08,
+                ..sit
+            }
+        }
+        Act::Ascend => {
+            // The eyes first, then the tongue, and then there is light.
+            let k = ease(0.1, 0.6, t);
+            Pose {
+                front: 0.72,
+                turn: 0.05,
+                chest_y: -29.5,
+                head_x: 4.0,
+                head_y: sit.head_y - 2.0 * k + 0.7 * (t * 2.6).sin() * k,
+                head_a: 0.1 * k + 0.02 * (t * 2.1).sin(),
+                nod: -0.16 * k,
+                eye: 1.0 - 0.3 * k,
+                pupil: 0.35,
+                aloft: k,
+                mouth: 0.85 * ease(0.3, 0.7, t),
+                gape: 0.3 * k,
+                loll: ease(0.4, 0.9, t) * (0.96 + 0.04 * (t * 6.0).sin()),
+                lips: 0.35 * k,
+                ear_l: 0.1 * k,
+                ear_r: 0.1 * k,
+                halo: ease(0.6, 1.1, t) * (0.92 + 0.08 * (t * 7.0).sin()),
+                wag: 0.0,
+                ..sit
+            }
+        }
+        Act::Load => {
+            // Nobody is at home. Now and then it blinks.
+            let k = ease(0.05, 0.5, t);
+            let blink = hold(2.6, 2.68, 2.74, 2.9, t % 3.7);
+            Pose {
+                front: 0.7,
+                turn: 0.12,
+                chest_y: -28.0,
+                head_x: 6.0,
+                head_y: sit.head_y + 2.5 * k,
+                nod: 0.2 * k,
+                eye: (1.0 - 0.2 * k) * (1.0 - blink),
+                brow: -0.45 * k,
+                pupil: 0.6,
+                aloft: -0.9 * k,
+                aside: -0.35 * k,
+                lips: -0.4 * k,
+                ear_l: 0.3 * k,
+                ear_r: 0.2 * k,
+                wheel: ease(0.2, 0.5, t),
+                wag: 0.0,
                 ..sit
             }
         }

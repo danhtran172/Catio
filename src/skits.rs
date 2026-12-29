@@ -90,6 +90,8 @@ pub fn lasts(a: Act) -> f32 {
         Act::Oiia => 2.0 * crate::antics::OIIA,
         Act::Huh => 3.0,
         Act::SideEye => 4.4,
+        Act::Drool => 2.0 * crate::antics::DROOL,
+        Act::Ascend | Act::Load => 6.0,
         Act::Stretch => 2.2,
         Act::Hiss | Act::Arch | Act::Cheer => 2.4,
         Act::Flat | Act::Flop => 3.0,
@@ -156,6 +158,10 @@ pub const MEMES: &[Skit] = &[
     (0.8, &[Do(Act::Polite, 5.0), Do(Act::SideEye, 4.4), Do(Act::Polite, 3.0)]),
     (0.7, &[Do(Act::Shock, 2.6), Do(Act::SideEye, 4.4)]),
     (1.0, &[Do(Act::Bongo, 6.0), Do(Act::Vibe, 3.8), Do(Act::Proud, 2.4)]),
+    (1.0, &[Do(Act::Drool, 2.0 * crate::antics::DROOL), Do(Act::Bib, 3.0)]),
+    (0.8, &[Do(Act::Cough, 4.6), Do(Act::Shake, 1.3), Do(Act::Sit, 4.0)]),
+    (0.8, &[Do(Act::Ascend, 6.0), Do(Act::Tilt, 2.0), Do(Act::Sit, 4.0)]),
+    (1.2, &[Do(Act::Load, 7.4), Do(Act::Huh, 3.0), Do(Act::Sit, 4.0)]),
 ];
 
 /// When there is nothing else to do.

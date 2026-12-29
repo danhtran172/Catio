@@ -540,7 +540,7 @@ impl Cat {
             _ if self.blink < BLINK.0 + 0.03 && self.shape.eye > 0.3 => 60.0,
             Act::Run | Act::Hop | Act::Jump | Act::Fall | Act::Land | Act::Dangle | Act::Flip | Act::Skid | Act::Oiia => 60.0,
             _ if !still || ball || self.t < 0.6 => 48.0,
-            Act::Shake | Act::Spin | Act::Roll | Act::Scratch | Act::Kick | Act::Box | Act::Startle | Act::Pounce | Act::Dance | Act::Shiver | Act::Pop | Act::Happy | Act::Bongo => 48.0,
+            Act::Shake | Act::Spin | Act::Roll | Act::Scratch | Act::Kick | Act::Box | Act::Startle | Act::Pounce | Act::Dance | Act::Shiver | Act::Pop | Act::Happy | Act::Bongo | Act::Cough => 48.0,
             // Standing fur takes longer to paint.
             Act::Crab | Act::Circle | Act::Catch | Act::Bat => 36.0,
             // It breathes slowly, and the letters over it rise slowly.
@@ -923,6 +923,10 @@ impl Cat {
             Act::Happy => (16, -0.3),
             Act::Oiia => (17, 0.0),
             Act::Yawn => (words::YAWN, -0.5),
+            Act::Drool => (words::YUMMY, -0.5),
+            Act::Cough => (words::HACK, -0.1),
+            Act::Ascend => (words::AAAH, -0.8),
+            Act::Load => (words::LOADING, -0.4),
             _ => return,
         };
         self.says = Some(word);

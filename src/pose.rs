@@ -60,6 +60,12 @@ pose! {
     brow = 0.0, aside = 0.0, lips = 0.0,
     /// Eyes full of water that runs down, and a mouth far larger than a cat's should be: 0 to 1.
     tears = 0.0, gape = 0.0,
+    /// Where the pupils go, from -1 (down) to 1: up until there is hardly anything left of them.
+    aloft = 0.0,
+    /// A thread of drool, and a tongue that hangs far out of the mouth: 0 to 1.
+    drool = 0.0, loll = 0.0,
+    /// The light it has seen, behind it, and the little wheel on its forehead that goes round while it thinks: 0 to 1.
+    halo = 0.0, wheel = 0.0,
     /// Head over heels (radians), and how far the whole cat is off the ground.
     flip = 0.0, air = 0.0,
     /// How far the fur stands on end, and how far the lips are off the teeth: 0 to 1.
@@ -213,6 +219,14 @@ acts! {
     Shock,
     /// Left paw, right paw, on the drums.
     Bongo,
+    /// It has seen something tasty, and its mouth waters.
+    Drool,
+    /// Something is stuck in its throat.
+    Cough,
+    /// Its eyes roll up, and there is light.
+    Ascend,
+    /// Please wait.
+    Load,
 }
 impl Act {
     /// How quickly the body gets into it, per second.
@@ -239,6 +253,7 @@ impl Act {
             | Act::Happy
             | Act::Shock
             | Act::Bongo
+            | Act::Cough
             | Act::Catch => 24.0,
             Act::Jump | Act::Fall | Act::Dangle | Act::Crouch | Act::Flat => 18.0,
             Act::Loaf | Act::Sleep | Act::Stretch | Act::Sphinx | Act::Side | Act::Dream | Act::Upside | Act::Sprawl | Act::Sulk | Act::Chin => 6.0,

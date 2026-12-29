@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 type Face = (Act, &'static str, &'static str);
 /// A tab each, with no more than twelve. Falling, landing and dangling are not here: for those you have to lift it.
-const ROWS: [(&str, &str, &[Face]); 9] = [
+const ROWS: [(&str, &str, &[Face]); 10] = [
     (
         "Feelings",
         "Cảm xúc",
@@ -118,7 +118,7 @@ const ROWS: [(&str, &str, &[Face]); 9] = [
         ],
     ),
     (
-        "On the move",
+        "Moving",
         "Di chuyển",
         &[
             (Act::Walk, "Walks", "Đi bộ"),
@@ -168,6 +168,7 @@ const ROWS: [(&str, &str, &[Face]); 9] = [
             (Act::Bongo, "Bongo cat", "Bongo cat"),
         ],
     ),
+    ("Memes 2", "Meme 2", &[(Act::Drool, "Drooling", "Chảy dãi"), (Act::Cough, "Coughing cat", "Mèo sặc"), (Act::Ascend, "Ascended", "Thăng hoa"), (Act::Load, "Loading", "Đang tải")]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,9 +201,12 @@ fn cell(i: usize) -> Box2 {
 fn spots(tab: usize, vi: bool) -> Vec<(Box2, Pick)> {
     let mut x = RIM + 14.0;
     let tabs = ROWS.iter().enumerate().map(|(i, row)| {
-        let wide = (if vi { row.1 } else { row.0 }).chars().count() as f32 * 6.5 + 14.0;
+        // Some letters are wider than the others.
+        let wide = (if vi { row.1 } else { row.0 }).chars().map(|c| if matches!(c, 'm' | 'w' | 'M' | 'W') { 9.3 } else { 6.3 }).sum::<f32>() + 12.0;
+        // Each begins exactly where the last one ends.
+        let from = x;
         x += wide;
-        (bx(x - wide, RIM + 12.0, wide, 30.0), Pick::Tab(i))
+        (bx(from, RIM + 12.0, wide, 30.0), Pick::Tab(i))
     });
     let cats = ROWS[tab].2.iter().enumerate().map(|(i, f)| (cell(i), Pick::Show(f.0)));
     tabs.chain(cats).chain([(CLOSE, Pick::Close)]).collect()

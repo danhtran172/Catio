@@ -89,7 +89,7 @@ Which one comes depends on its character, on its mood and on how much it feels l
 
 ## What it does
 
-It knows 100 acts, from a slow blink to chasing its own tail, and strings them together into little scenes
+It knows 104 acts, from a slow blink to chasing its own tail, and strings them together into little scenes
 (`src/skits.rs`). Every minute or so it washes, and it plays by itself: it stalks something that only it can see, goes
 round in circles, claps at a fly, bats at its tail or races and skids. Which one comes depends on where it is, on its mood, on the time of day and on what you do. Every breed has a few that are its
 own, and so have some coats of the house cat. In the playroom it scratches the post, eats and drinks, watches birds in the window, digs in the toy box and boxes the
@@ -102,9 +102,10 @@ Now and then a glass of water or a plant in its pot stands on the bar. The cat l
 further each time, until it breaks: right there, or over the front of the bar. A click on the cat in time saves it.
 *Knocks it over* in the expressions asks for one at once, and it goes together with *Visitors drop by*.
 
-Twelve of them are famous cats of the internet: the one that spins, the one whose mouth goes pop, the crying one, *Huh?*, the
+Sixteen of them are famous cats of the internet: the one that spins, the one whose mouth goes pop, the crying one, *Huh?*, the
 one that is happy, the one that nods to the music, the grumpy one, the one that is yelled at, the side eye, the polite smile,
-the shocked one and the one with the bongos. They have a tab of their own in the expressions, and now and then the cat plays one by itself.
+the shocked one, the one with the bongos, the one that drools, the one that coughs, the one that has seen the light and the one that is
+still loading. They have two tabs of their own in the expressions, and now and then the cat plays one by itself.
 
 It is on all fours or sits nearly all the time. On its hind legs it stands of its own accord only now and then (`UPRIGHT` in
 `src/skits.rs`), at a post, or at a toy that hangs high; and of course when you ask for it.

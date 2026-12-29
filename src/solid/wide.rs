@@ -195,13 +195,13 @@ fn field8(bones: &[&Bone], p: V8) -> F {
             own = melt8(own, d, b.soft);
         } else {
             if limb != 0 {
-                out = out.min(melt8(trunk, own, JOINT));
+                out = out.min(melt8(trunk, own, joint(limb)));
             }
             (limb, own) = (b.limb, d);
         }
     }
     if limb != 0 {
-        out = out.min(melt8(trunk, own, JOINT));
+        out = out.min(melt8(trunk, own, joint(limb)));
     }
     out.min(trunk)
 }

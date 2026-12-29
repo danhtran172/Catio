@@ -99,7 +99,7 @@ pub struct Bone {
     pub rb: f32,
     /// How softly it melts into what came before it in its limb.
     soft: f32,
-    /// Limb 0 is the trunk. The others melt into the trunk, but not into each other.
+    /// Limb 0 is the trunk. The others melt into the trunk, but not into each other. See `LOOSE`.
     limb: u8,
     pub part: u8,
     egg: Option<Egg>,
@@ -193,7 +193,7 @@ impl Bone {
     }
     /// How far around it others feel it.
     fn reach(&self) -> f32 {
-        if self.limb > 0 && self.ra > 3.0 {
+        if (1..LOOSE).contains(&self.limb) && self.ra > 3.0 {
             JOINT
         } else {
             self.soft
@@ -215,6 +215,15 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 }
 /// How softly a limb melts into the trunk.
 const JOINT: f32 = 5.0;
+/// Limbs from this one on are no part of the body: they touch it, and do not melt into it.
+pub const LOOSE: u8 = 6;
+fn joint(limb: u8) -> f32 {
+    if limb < LOOSE {
+        JOINT
+    } else {
+        0.01
+    }
+}
 
 fn field(bones: &[Bone], p: V) -> f32 {
     felt(bones, p, |_, _| {})
@@ -231,13 +240,13 @@ fn felt<'a>(bones: &'a [Bone], p: V, mut each: impl FnMut(&'a Bone, f32)) -> f32
             own = melt(own, d, b.soft);
         } else {
             if limb != 0 {
-                out = out.min(melt(trunk, own, JOINT));
+                out = out.min(melt(trunk, own, joint(limb)));
             }
             (limb, own) = (b.limb, d);
         }
     }
     if limb != 0 {
-        out = out.min(melt(trunk, own, JOINT));
+        out = out.min(melt(trunk, own, joint(limb)));
     }
     out.min(trunk)
 }
@@ -655,5 +664,7 @@ mod tests {
         let leg = |limb, x| Bone::new(limb, 0, at(x), 4.0, at(x), 4.0, 3.0);
         assert!(field(&[leg(1, -5.0), leg(2, 5.0)], at(0.0)) > 0.9);
         assert!(field(&[leg(0, -5.0), leg(1, 5.0)], at(0.0)) < 0.1);
+        // What is loose does not even melt into the trunk.
+        assert!(field(&[leg(0, -5.0), leg(LOOSE, 5.0)], at(0.0)) > 0.9);
     }
 }

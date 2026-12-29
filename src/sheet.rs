@@ -103,6 +103,9 @@ pub fn moment(a: Act) -> (f32, f32) {
         Act::Vibe => (0.24, 0.0),
         Act::SideEye => (1.4, 0.0),
         Act::Bongo => (0.14, 0.0),
+        Act::Drool => (2.4, 0.0),
+        Act::Cough => (0.6, 0.0),
+        Act::Ascend | Act::Load => (1.4, 0.0),
         _ => (0.4, 0.1),
     }
 }
@@ -147,13 +150,14 @@ fn film(path: &str, breed: usize, from: usize) -> Result<()> {
 /// The famous faces, large: two moments of each.
 fn memes(path: &str, breed: usize) -> Result<()> {
     let from = Act::ALL.iter().position(|a| *a == Act::Oiia).unwrap_or(0);
-    png(path, 1560, 1120, 1.0, Some(0xe9e9e9), |pen| {
+    png(path, 1560, 1490, 1.0, Some(0xe9e9e9), |pen| {
         for (i, act) in Act::ALL[from..].iter().enumerate() {
             for k in 0..2 {
                 let t = moment(*act).0 + k as f32 * 0.21;
                 let (x, y) = (((i % 4) * 2 + k) as f32 * 195.0 + 97.0, (i / 4) as f32 * 370.0 + 320.0);
                 pen.at(x, y, 2.6, |pen| cat::paint(pen, &Look { breed: some(breed), pose: pose(*act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, keep: false }));
-                let word = [(Act::Huh, "Huh?"), (Act::Happy, "Happy happy happy"), (Act::Oiia, "O I I A I O")].iter().find(|w| w.0 == *act && k == 0);
+                let word =
+                    [(Act::Huh, "Huh?"), (Act::Happy, "Happy happy happy"), (Act::Oiia, "O I I A I O"), (Act::Cough, "Khặc khặc!"), (Act::Load, "Đang tải...")].iter().find(|w| w.0 == *act && k == 0);
                 if let Some((_, word)) = word {
                     pen.at(x, y - 245.0, 1.6, |pen| cat::bubble(pen, (0.0, 0.0), word, 1.0));
                 }
