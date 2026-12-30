@@ -2035,7 +2035,7 @@ impl Cat {
         self.ages(dt);
         let wild = matches!(self.body, Body::Air { .. }) || matches!(self.act, Act::Run | Act::Hop | Act::Pounce | Act::Box | Act::Swipe | Act::Kick | Act::Catch | Act::Spin | Act::Skid);
         if !self.deep() {
-            self.mind.live(dt, self.awake(), wild, s.idle < 60.0, s.night);
+            self.mind.live(dt, self.awake(), wild, s.idle < 60.0);
             // Flying through the air by your hand is counted when it comes down.
             self.temper.live(dt, self.awake(), wild && self.flung.is_none());
             self.tires(dt, w, s);
@@ -3067,7 +3067,7 @@ impl Cat {
         if lacks && self.dice.roll() < 0.25 {
             return self.prowls(g, w, h);
         }
-        let sleepy = if h.mood == Mood::Lively { 0.6 } else { 2.0 } * if s.night { 2.2 } else { 1.0 };
+        let sleepy = if h.mood == Mood::Lively { 0.6 } else { 2.0 };
         let own = skits::QUIRKS[h.kind % skits::QUIRKS.len()].1;
         // A kitten has not been on the internet yet.
         let memes = if self.diary.kitten() { 0.0 } else { 1.0 };
@@ -5822,7 +5822,7 @@ mod tests {
                 } else {
                     c.mind.woe(1.0)
                 }
-                c.mind.live(4.0, true, false, true, false);
+                c.mind.live(4.0, true, false, true);
             }
             let (mut seen, mut slept) = (HashSet::new(), 0.0);
             run(&mut c, &w, &H, &FAR, 1200.0, |c| {
@@ -6020,7 +6020,7 @@ mod tests {
         for seed in 1..9 {
             let w = sample();
             let mut c = sitting(&w, &QUIET);
-            (c.dice, c.mind.sleepy) = (Dice::new(seed * 0x9e37_79b9_7f4a), 0.68);
+            (c.dice, c.mind.sleepy) = (Dice::new(seed * 0x9e37_79b9_7f4a), 0.75);
             let full = |c: &mut Cat| (c.needs.full, c.needs.wet) = (0.9, 0.9);
             let (mut signs, mut lids, mut sleepy, mut games) = (0, 1.0f32, 0.0, 0);
             let mut was = c.act;
@@ -6046,7 +6046,7 @@ mod tests {
                 slept += 0.5;
                 assert!(slept < 45.0 * 60.0);
             }
-            assert!(slept > 14.0 * 60.0 && c.mind.sleepy < 0.1 && how.len() >= 3, "{seed}: {slept} {} {how:?}", c.mind.sleepy);
+            assert!(slept > 10.0 * 60.0 && c.mind.sleepy < 0.1 && how.len() >= 3, "{seed}: {slept} {} {how:?}", c.mind.sleepy);
             let mut stretched = false;
             run(&mut c, &w, &QUIET, &FAR, 9.0, |c| stretched |= matches!(c.act, Act::Stretch | Act::Rake));
             assert!(stretched, "{seed}");

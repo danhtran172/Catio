@@ -250,8 +250,8 @@ mod tests {
     #[test]
     fn it_gets_hungry_and_thirsty_and_slower_so_asleep() {
         let (mut a, mut z) = (Body::default(), Body::default());
-        pass(&mut a, 2.0 * HOUR, Toil::Rest);
-        pass(&mut z, 2.0 * HOUR, Toil::Sleep);
+        pass(&mut a, 2.3 * HOUR, Toil::Rest);
+        pass(&mut z, 2.3 * HOUR, Toil::Sleep);
         assert!(a.hunger() > HUNGRY && z.hunger() < 0.5 && a.thirst() > 0.8 && z.thirst() < 0.55, "{a:?} {z:?}");
         pass(&mut a, 2.0 * HOUR, Toil::Rest);
         assert!(a.starving());
@@ -361,10 +361,10 @@ mod tests {
         pass(&mut b, STARVES, Toil::Rest);
         assert!((0.9..1.1).contains(&b.shape), "{b:?}");
     }
-    /// So many hours of it, fed whenever it is hungry. Of each it runs so many seconds, walks for three minutes, and sleeps more than half.
+    /// So many hours of it, fed whenever it is hungry. Of each it runs so many seconds, walks for almost six minutes, and sleeps a bit more than a third.
     fn lives(b: &mut Body, hours: usize, f: Food, runs: f32, of: Build) {
         for i in 0..hours * 60 {
-            for (secs, toil) in [(runs / 60.0, Toil::Run), (3.0, Toil::Walk), (57.0 - runs / 60.0, if i % 60 < 36 { Toil::Sleep } else { Toil::Rest })] {
+            for (secs, toil) in [(runs / 60.0, Toil::Run), (5.7, Toil::Walk), (54.3 - runs / 60.0, if i % 60 < 21 { Toil::Sleep } else { Toil::Rest })] {
                 b.live(secs, toil, of);
             }
             if b.hunger() > HUNGRY {
@@ -373,7 +373,7 @@ mod tests {
         }
     }
     /// What one runs in an hour by itself, when nobody plays with it: see `life::days`.
-    const LAZES: f32 = 114.0;
+    const LAZES: f32 = 198.0;
     fn after(hours: usize, f: Food, runs: f32) -> f32 {
         let mut b = Body::default();
         lives(&mut b, hours, f, runs, Build::default());
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn fed_when_hungry_it_stays_as_it_is() {
         for f in Food::ALL.into_iter().chain(Food::SOFT) {
-            let b = after(12, f, 170.0);
+            let b = after(12, f, 240.0);
             assert!((1.7..2.4).contains(&b), "{f:?} {b}");
         }
     }
@@ -392,7 +392,7 @@ mod tests {
         let [soon, day, days, weeks] = [3, 24, 72, 300].map(|h| after(h, Food::Kibble, LAZES));
         assert!(soon < 2.15 && day > soon + 0.2 && days > 2.5 && weeks < 3.5 && (weeks - days).abs() < 0.4, "{soon} {day} {days} {weeks}");
         // Whoever plays with it has a slimmer one, and so has whoever cooks something that makes agile.
-        let (plays, fish) = (after(72, Food::Kibble, 200.0), after(72, Food::Tuna, LAZES));
+        let (plays, fish) = (after(72, Food::Kibble, 264.0), after(72, Food::Tuna, LAZES));
         assert!(plays < days - 0.4 && fish < days - 0.1, "{days} {plays} {fish}");
     }
     /// It is what it was for long that counts, not one good meal. And it can be made good again.
@@ -404,7 +404,7 @@ mod tests {
         b.agile = 1.0;
         lives(&mut b, 1, Food::Kibble, LAZES, Build::default());
         assert!(b.fit < unfit + 0.1 && (b.shape - fat).abs() < 0.1, "{fat} {unfit} {b:?}");
-        lives(&mut b, 24, Food::Tuna, 200.0, Build::default());
+        lives(&mut b, 24, Food::Tuna, 264.0, Build::default());
         assert!(b.fit > unfit + 0.2 && b.shape < fat - 0.4 && b.shape > 1.6, "{fat} {unfit} {b:?}");
     }
     /// One that starves gets thin at first. But it saves what it can, and then it gets fatter of the same meals.

@@ -31,7 +31,6 @@ pub struct Feel {
     pub worn: f32,
     /// What it thinks of you, from -1 to 1.
     pub trust: f32,
-    pub night: bool,
     pub nature: Nature,
 }
 
@@ -50,7 +49,7 @@ impl Feel {
         match w {
             Wish::Eat => 1.05 * empty,
             Wish::Drink => dry,
-            Wish::Sleep => 0.9 * self.sleepy.max(self.worn).powi(2) * (1.0 + 0.3 * n.lazy) * if self.night { 1.2 } else { 1.0 } * (1.0 - 0.25 * empty),
+            Wish::Sleep => 0.9 * self.sleepy.max(self.worn).powi(2) * (1.0 + 0.3 * n.lazy) * (1.0 - 0.25 * empty),
             Wish::Play => (1.0 + 0.3 * self.glad) * 0.75 * self.restless.powi(2) * (1.0 + 0.4 * n.playful) * free * (1.0 - self.worn),
             Wish::Company => (1.0 + 0.3 * self.glad) * 0.8 * self.lonely.powi(2) * (1.0 + 0.4 * n.fond) * (0.6 + 0.4 * self.trust) * free,
             Wish::Wash => 0.45 * grows(self.shaggy, 0.4, 1.0),
@@ -86,7 +85,6 @@ mod tests {
         glad: 0.0,
         worn: 0.0,
         trust: 0.0,
-        night: false,
         nature: Nature { lazy: 0.0, playful: 0.0, fond: 0.0, nosy: 0.0 },
     };
 

@@ -123,7 +123,7 @@ impl Cat {
         Build { burns, hair: self.care.hair, pace }
     }
     /// All that pulls at it right now.
-    pub fn feels(&self, night: bool) -> Feel {
+    pub fn feels(&self) -> Feel {
         let (n, m) = (&self.needs, &self.mind);
         Feel {
             hunger: n.hunger(),
@@ -136,7 +136,6 @@ impl Cat {
             glad: self.temper.glad,
             worn: self.temper.worn,
             trust: m.bond.trust(),
-            night,
             nature: m.own(),
         }
     }
@@ -660,7 +659,7 @@ impl Cat {
     }
     /// It has nothing to do. What does it want most? True if it goes for that.
     pub(super) fn tend(&mut self, w: &World, g: &[Ground], h: &Habits, s: &Sense) -> bool {
-        let f = self.feels(s.night);
+        let f = self.feels();
         let (wish, much) = f.wants(self.care.after);
         self.care.after = Some(wish);
         let here = s.idle < 60.0;

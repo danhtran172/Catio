@@ -1,6 +1,6 @@
 //! How fast it all goes. Every number of the care for the cat is here, so that you can turn them.
 //! A cat of this kind ages many times faster than a real one, and only while the program runs. Its days are another matter: it gets hungry, thirsty and
-//! sleepy, and sleeps, exactly like a real cat, only three times as fast. Next to each of those numbers is what it is in life.
+//! sleepy like a real cat, only three times as fast. But it sleeps a third less than one, so that there is more of it to see, and at any hour of the day alike.
 
 pub const MINUTE: f32 = 60.0;
 pub const HOUR: f32 = 3600.0;
@@ -28,17 +28,18 @@ pub const SLOWLY: f32 = 40.0 * MINUTE;
 
 /// So much faster than in life.
 pub const FAST: f32 = 3.0;
-/// From full to an empty stomach, awake: eleven and a half hours in life. Asleep it takes twice as long. So it asks for a meal about eight hours after the
+/// From full to an empty stomach, awake. Asleep it takes twice as long. So it asks for a meal about eight hours after the
 /// last one, as a cat does that is fed three times a day: here that is after a good two and a half.
-pub const EMPTIES: f32 = 11.5 * HOUR / FAST;
+pub const EMPTIES: f32 = 13.5 * HOUR / FAST;
 /// The same for water. It drinks every five or six hours, here every two or a bit less.
-pub const DRIES: f32 = 7.5 * HOUR / FAST;
-/// Awake for so long it is dead tired, and asleep for so long it has slept enough: in life a bit less than an hour and a half each. It goes to bed
-/// before it is that tired, so here it is awake for a quarter of an hour or longer, and sleeps for about twenty minutes. That is 13 hours or so of a day.
-pub const TIRES: f32 = 84.0 * MINUTE / FAST;
-pub const SLEEPS: f32 = 81.0 * MINUTE / FAST;
+pub const DRIES: f32 = 8.6 * HOUR / FAST;
+/// Awake for so long it is dead tired, and asleep for so long it has slept enough. It goes to bed before it is that tired, so it is awake for about
+/// 25 minutes, and sleeps for about 14: a bit more than a third of the time, and a kitten two fifths. In life it would be more than half.
+/// Whoever turns these has to look at everything below that goes by how long it is up: hunger, thirst, `STIFFENS`, and what running and walking do.
+pub const TIRES: f32 = 135.0 * MINUTE / FAST;
+pub const SLEEPS: f32 = 54.0 * MINUTE / FAST;
 /// Half of how agile it is is gone after that time, awake. So every food has its own height at which it stays, and only the best of it comes near the top.
-pub const STIFFENS: f32 = 2.3 * HOUR;
+pub const STIFFENS: f32 = 2.7 * HOUR;
 /// From neat to shaggy. Long hair is quicker.
 pub const SHAGS: f32 = 4.0 * HOUR;
 pub const LONG_HAIR: f32 = 1.6;
@@ -69,15 +70,15 @@ pub const BUSY: (f32, f32) = (20.0, 30.0);
 /// So many portions too many are one shape more. It lives on some of that meanwhile, so it takes about three.
 pub const SHAPE: f32 = 2.2;
 /// One shape less after so long of running, of walking, and of an empty stomach.
-pub const RUNS_OFF: f32 = 38.0 * MINUTE;
-pub const WALKS_OFF: f32 = 170.0 * MINUTE;
+pub const RUNS_OFF: f32 = 52.0 * MINUTE;
+pub const WALKS_OFF: f32 = 10.0 * HOUR;
 pub const STARVES: f32 = 2.0 * HOUR;
 /// How fit it is goes by the life it leads: half of what it was is forgotten after so long. One lazy afternoon does nothing, many of them do.
 pub const FORGETS: f32 = 6.0 * HOUR;
 /// What counts for it: how agile it is, and the time it runs and walks. An ordinary cat that somebody plays with now and then comes to `USUAL`.
 pub const SUPPLE: f32 = 0.6;
-pub const RUNS: f32 = 7.0;
-pub const WALKS: f32 = 0.5;
+pub const RUNS: f32 = 4.4;
+pub const WALKS: f32 = 0.1;
 pub const USUAL: f32 = 0.55;
 /// A cat that is not fit at all makes fat of so much of what it eats, times `USUAL`, and a very fit one burns that.
 pub const SLUGGISH: f32 = 3.2;
@@ -93,7 +94,7 @@ pub const GROWS: f32 = 0.5;
 pub const HUNGRY: f32 = 0.6;
 pub const THIRSTY: f32 = 0.6;
 /// It gets drowsy from here on, 1 is dead tired: it yawns, its lids droop, and it has no head for games. And below this it has slept enough.
-pub const DROWSY: f32 = 0.7;
+pub const DROWSY: f32 = 0.77;
 pub const RESTED: f32 = 0.06;
 /// Whoever sleeps deeper than that does not get up for a meal.
 pub const SOUND: f32 = 0.5;

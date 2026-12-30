@@ -215,10 +215,10 @@ fn day(nature: crate::mind::Nature, months: f64, seed: u64) -> Day {
     let of = |v: &[f32]| (v.len(), v.iter().sum::<f32>() / v.len() as f32, v.iter().copied().fold(1e9, f32::min), v.iter().copied().fold(0.0, f32::max));
     Day { asleep: asleep as f32 / ALL as f32, drowsy: drowsy as f32 / ALL as f32, naps: of(&naps), wakes: of(&wakes), eats: between(&eats), drinks: between(&drinks) }
 }
-/// Three times as fast as a real one: that one sleeps 12 to 16 hours of 24, for an hour or a bit more at a time, is up for about an hour, asks for a meal
-/// every eight hours or so, and drinks a few times a day.
+/// It asks for a meal and drinks three times as often as a real one, which does so every eight hours or so and a few times a day. But it sleeps less than
+/// that one: about 14 minutes at a time, and a bit more than a third of the time in all.
 #[test]
-fn it_lives_like_a_cat_only_three_times_as_fast() {
+fn it_lives_like_a_cat_but_sleeps_less() {
     use crate::mind::Nature;
     let cats = [
         ("plain", Nature::default(), 30.0),
@@ -232,8 +232,8 @@ fn it_lives_like_a_cat_only_three_times_as_fast() {
     for (n, d) in &all {
         // In life these would be three times as long.
         let (nap, up, meal, drink) = (d.naps.1 * 3.0 / 60.0, d.wakes.1 * 3.0 / 60.0, d.eats * 3.0 / 60.0, d.drinks * 3.0 / 60.0);
-        assert!((0.45..0.72).contains(&d.asleep) && (0.03..0.3).contains(&d.drowsy), "{n}: {d:?}");
-        assert!((0.75..1.8).contains(&nap) && (0.5..1.5).contains(&up), "{n}: {nap} {up} {d:?}");
+        assert!((0.25..0.48).contains(&d.asleep) && (0.005..0.18).contains(&d.drowsy), "{n}: {d:?}");
+        assert!((0.55..0.9).contains(&nap) && (0.8..1.9).contains(&up), "{n}: {nap} {up} {d:?}");
         assert!((if *n == "kitten" { 4.0..7.0 } else { 6.5..10.0 }).contains(&meal) && (3.5..8.5).contains(&drink), "{n}: {meal} {drink} {d:?}");
     }
     let asleep = |i: usize| all[i].1.asleep;

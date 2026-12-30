@@ -7,7 +7,7 @@ use crate::clock::{DROWSY, SLEEPS, TIRES};
 use crate::life::Dice;
 use crate::pose::{Act, Pose};
 use crate::skits::{on_all_fours, Step};
-use crate::whims::{rhythm, Whims};
+use crate::whims::Whims;
 use std::collections::VecDeque;
 
 const HOUR: f32 = 3600.0;
@@ -108,20 +108,19 @@ impl Mind {
     // Time goes by.
 
     /// `wild`: it runs and leaps about. `here`: you are at the computer.
-    pub fn live(&mut self, dt: f32, awake: bool, wild: bool, here: bool, night: bool) {
+    pub fn live(&mut self, dt: f32, awake: bool, wild: bool, here: bool) {
         let n = self.own();
         self.savour -= dt;
         self.lately.iter_mut().for_each(|l| l.1 += dt);
         self.lately.retain(|l| l.1 < RECALL);
-        let lively = rhythm(self.hour);
-        // Around noon and at night it is soon tired and sleeps for long, and in the morning and in the evening it is the other way round.
+        // The same at any hour of the day.
         let tired = if awake {
-            (1.0 + n.lazy * 0.35 + self.young * 0.4) * if night { 1.4 } else { 1.0 } * (1.0 - 0.3 * lively) / TIRES + if wild { 1.0 / 900.0 } else { 0.0 }
+            (1.0 + n.lazy * 0.35 + self.young * 0.4) / TIRES + if wild { 1.0 / 900.0 } else { 0.0 }
         } else {
-            -(1.0 - n.lazy * 0.15) * if night { 0.75 } else { 1.0 } * (1.0 + 0.3 * lively) / SLEEPS
+            -(1.0 - n.lazy * 0.15) / SLEEPS
         };
         self.sleepy = near(self.sleepy + dt * tired);
-        self.restless = near(self.restless + dt * if wild { -1.0 / 30.0 } else { (1.0 + n.playful * 0.5) * (1.0 + 0.5 * lively) / 900.0 });
+        self.restless = near(self.restless + dt * if wild { -1.0 / 30.0 } else { (1.0 + n.playful * 0.5) / 900.0 });
         // At the hours at which you usually have time it waits for you.
         let miss = (1.0 + n.fond * 0.5) * (0.6 + self.hours[self.hour % 24] * 1.6) / if here { 1800.0 } else { 2.0 * HOUR } * if awake { 1.0 } else { 0.4 };
         self.lonely = near(self.lonely + dt * miss);
@@ -362,7 +361,7 @@ mod tests {
         assert_eq!(cat.own(), cat.nature);
         assert!(kitten.keen() > 1.2 * cat.keen() && kitten.roams() > cat.roams() && kitten.patience() > cat.patience());
         let after = |mut m: Mind| {
-            (0..200).for_each(|_| m.live(1.0, true, false, true, false));
+            (0..200).for_each(|_| m.live(1.0, true, false, true));
             (m.sleepy, m.restless)
         };
         assert!(after(kitten.clone()).0 > after(cat.clone()).0 && after(kitten.clone()).1 > after(cat).1);
@@ -375,13 +374,13 @@ mod tests {
         let mut m = Mind::default();
         for _ in 0..12 {
             m.did(Act::Wave);
-            m.live(1.0, true, false, true, false);
+            m.live(1.0, true, false, true);
             m.joy(1.0);
-            m.live(20.0, true, false, true, false);
+            m.live(20.0, true, false, true);
             m.did(Act::Meow);
-            m.live(1.0, true, false, true, false);
+            m.live(1.0, true, false, true);
             m.woe(1.0);
-            m.live(20.0, true, false, true, false);
+            m.live(20.0, true, false, true);
         }
         assert!(m.fancy(Act::Wave) > 1.8 && m.fancy(Act::Meow) < 0.6, "{} {}", m.fancy(Act::Wave), m.fancy(Act::Meow));
         assert!(m.likes(&[Step::Do(Act::Wave, 1.0), Step::Do(Act::Sit, 1.0)]) > 1.8);
@@ -404,15 +403,15 @@ mod tests {
     fn what_was_long_ago_has_nothing_to_do_with_it() {
         let mut m = Mind::default();
         m.did(Act::Wave);
-        m.live(RECALL + 1.0, true, false, true, false);
+        m.live(RECALL + 1.0, true, false, true);
         m.joy(1.0);
         assert_eq!(m.fancy(Act::Wave), 1.0);
         // And one deed is not paid for twice.
         m.did(Act::Wave);
-        m.live(SAVOUR, true, false, true, false);
+        m.live(SAVOUR, true, false, true);
         m.joy(1.0);
         let once = m.fancy(Act::Wave);
-        m.live(SAVOUR + 0.1, true, false, true, false);
+        m.live(SAVOUR + 0.1, true, false, true);
         m.joy(1.0);
         assert!(once > 1.0 && m.fancy(Act::Wave) == once);
     }
@@ -421,7 +420,7 @@ mod tests {
         let mut m = Mind::born(3);
         for i in 0..4000 {
             m.did(Act::ALL[i % Act::ALL.len()]);
-            m.live(4.0, i % 3 > 0, i % 5 == 0, true, i % 7 == 0);
+            m.live(4.0, i % 3 > 0, i % 5 == 0, true);
             if i < 2000 {
                 m.joy(1.0)
             } else {
@@ -453,12 +452,12 @@ mod tests {
             let mut m = Mind { hour: 20, ..Mind::default() };
             for _ in 0..20 {
                 m.joy(1.0);
-                m.live(4.0, true, false, true, false);
+                m.live(4.0, true, false, true);
             }
             (m.hour, m.lonely) = (hour, 0.0);
             let mut t = 0;
             while !m.misses_you() {
-                m.live(1.0, true, false, true, false);
+                m.live(1.0, true, false, true);
                 t += 1;
             }
             t

@@ -314,16 +314,6 @@ impl Whims {
     }
 }
 
-/// How lively a cat is at this hour: at dawn and in the evening it hunts, around noon it dozes. The night is taken care of elsewhere.
-pub fn rhythm(hour: usize) -> f32 {
-    match hour % 24 {
-        5..=8 => 0.8,
-        17..=21 => 1.0,
-        11..=15 => -0.6,
-        _ => 0.0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

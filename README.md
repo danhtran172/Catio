@@ -205,17 +205,17 @@ It answers to what has just happened, and to how bad that was (`src/temper.rs`).
 
 ## Its day
 
-It lives like a real cat, only three times as fast (`src/clock.rs`; the numbers are measured in `src/life/days.rs`):
+It lives like a real cat, only three times as fast, and it sleeps less than one, so that you have more of it (`src/clock.rs`; the numbers are measured in `src/life/days.rs`):
 
 | | A real cat | Here |
 |---|---|---|
-| Awake at a time | about 50 minutes | about 17 |
-| Asleep at a time | a good hour | about 21 |
-| Asleep in all | 12 to 16 hours of 24 | a bit more than half of the time |
+| Awake at a time | about 50 minutes | about 25 |
+| Asleep at a time | a good hour | about 14 |
+| Asleep in all | 12 to 16 hours of 24 | a bit more than a third of the time |
 | Hungry after a meal | about 8 hours | a good two and a half |
 | Thirsty again | 5 to 6 hours | about 2 |
 
-- **Sleepy**: it yawns, nods, its lids droop, it goes home and wants no games any more. A few minutes later it sleeps, sooner around noon, at night and after a meal, later in the morning and in the evening.
+- **Sleepy**: it yawns, nods, its lids droop, it goes home and wants no games any more. A few minutes later it sleeps, sooner after a meal. What hour of the day it is makes no difference.
 - **Asleep**: it turns over now and then, dreams with twitching paws, and shows you its belly if it trusts you. Rested it gets up by itself, stretches, washes, and looks for something to do. A click, a stroke or a toy that it
   likes wakes it at any time, and if it is still sleepy it soon goes back to bed. Hunger and thirst wake it too, once the deepest sleep is over.
 - **Hungry or thirsty**: it asks you, and in between it goes to where the bowl always stands, sniffs, and looks at you.
@@ -244,7 +244,7 @@ Nothing stays new for it (`src/whims.rs`, `src/life/whim.rs`). None of this is s
   day wears off for good, slowly, and too much of all of them is too much as well. Every cat has its favourites, and a good game makes it like that toy more. A light that it never catches annoys it.
 - **Food**: the same dish every time it leaves standing, as long as it is not really hungry.
 - **Cucumbers**: after three or four it knows that it is only a vegetable. After an hour or two it has forgotten that. Visitors that come all the time are less exciting, too.
-- **Hours**: it learns when there is something to eat, and waits where the bowl always stands. In the morning and in the evening it is lively, around noon it dozes.
+- **Hours**: it learns when there is something to eat, and waits where the bowl always stands.
 - **Your hand**: throw it or shake it, and for a while it shies away from a quick pointer. Come slowly, stroke it or feed it, and it forgets sooner. It prefers the places where it was well off.
 - **Asking**: if asking helps, it asks more often. If you do not answer when it wants to play, it waits longer every time. Ignored, it may push something over.
 

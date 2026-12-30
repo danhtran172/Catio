@@ -3,7 +3,7 @@
 use super::*;
 use crate::clock::{ASKS, MINUTE};
 use crate::pantry::Food;
-use crate::whims::{rhythm, AGAIN, BORED, KEEN};
+use crate::whims::{AGAIN, BORED, KEEN};
 use crate::will::Wish;
 
 /// It would like to play with you again after so long.
@@ -52,7 +52,7 @@ impl Cat {
         let over = |v: f32, from: f32| ((v - from) / (1.0 - from)).max(0.0);
         // Who is hungry has no head for games. A fish is another matter.
         let empty = over(self.needs.hunger(), 0.6) * if t == Toy::Fish { -0.5 } else { 0.3 };
-        m.whims.draws(t, m.nature) + 0.12 * self.temper.glad + 0.1 * rhythm(m.hour) - 0.6 * over(m.sleepy, 0.65) - empty
+        m.whims.draws(t, m.nature) + 0.12 * self.temper.glad - 0.6 * over(m.sleepy, 0.65) - empty
     }
     pub(super) fn brisk(&self, t: Toy) -> bool {
         self.eager(t) >= KEEN
@@ -265,9 +265,9 @@ impl Cat {
     pub(super) fn sought(&mut self) {
         self.game.sought = Some(NOTICE);
     }
-    /// At dawn and at dusk there is suddenly too much cat in the cat.
+    /// Now and then there is suddenly too much cat in the cat.
     pub(super) fn zooms(&mut self) -> bool {
-        self.mind.restless > 0.75 && rhythm(self.mind.hour) > 0.5 && self.dice.roll() < 0.45
+        self.mind.restless > 0.75 && self.dice.roll() < 0.17
     }
 }
 
