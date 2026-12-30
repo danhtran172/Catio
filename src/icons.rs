@@ -209,13 +209,15 @@ struct Desk {
     /// What is in front of the icons: their shape cannot be read there.
     busy: Vec<RECT>,
     icons: Vec<Icon>,
+    /// Where the bar of Windows has buttons of any kind. `None` until somebody has looked.
+    taken: Option<Vec<RECT>>,
     ends: bool,
 }
 /// Asks the bar, on a thread of its own: the answer may take a while.
 pub struct Reader(Arc<(Mutex<Desk>, Condvar)>);
 impl Reader {
     pub fn new() -> Reader {
-        let desk = Arc::new((Mutex::new(Desk { want: Want::Nothing, busy: vec![], icons: vec![], ends: false }), Condvar::new()));
+        let desk = Arc::new((Mutex::new(Desk { want: Want::Nothing, busy: vec![], icons: vec![], taken: None, ends: false }), Condvar::new()));
         let mine = desk.clone();
         // Without it there are no icons to hide behind. The cat lives on.
         let _ = std::thread::Builder::new().name("icons".into()).spawn(move || unsafe {
@@ -238,6 +240,12 @@ impl Reader {
         } else {
             d.icons.clone()
         }
+    }
+}
+impl Reader {
+    /// From where to where the bar of Windows is taken.
+    pub fn taken(&self) -> Option<Vec<RECT>> {
+        self.0 .0.lock().ok()?.taken.clone()
     }
 }
 impl Drop for Reader {
@@ -276,7 +284,13 @@ fn watch(desk: &(Mutex<Desk>, Condvar)) -> Option<()> {
         last = Some(Instant::now());
         // While Smooth is there, the taskbar of Windows is not.
         let bars = crate::sys::bars().into_iter().map(|h| (h, false)).chain(crate::sys::button_rows().into_iter().map(|h| (h, true)));
-        let found: Vec<RECT> = bars.filter_map(|(h, windows)| asks.apps(h, windows).ok()).flatten().collect();
+        let (mut found, mut taken) = (vec![], vec![]);
+        for (h, windows) in bars {
+            if let Ok((apps, all)) = asks.apps(h, windows) {
+                found.extend(apps);
+                taken.extend(all);
+            }
+        }
         let found = (!found.is_empty()).then_some(found);
         let old = desk.0.lock().ok()?.icons.clone();
         let new = match found {
@@ -294,7 +308,8 @@ fn watch(desk: &(Mutex<Desk>, Condvar)) -> Option<()> {
                 }
             }
         };
-        desk.0.lock().ok()?.icons = new;
+        let mut d = desk.0.lock().ok()?;
+        (d.icons, d.taken) = (new, Some(taken));
     }
 }
 
@@ -316,21 +331,24 @@ impl Asks {
             Ok(Asks { it, buttons, with })
         }
     }
-    /// Where the buttons of the apps are on this bar.
-    fn apps(&self, bar: HWND, windows: bool) -> Result<Vec<RECT>> {
+    /// Where the buttons of the apps are on this bar, and where all buttons of Windows are.
+    fn apps(&self, bar: HWND, windows: bool) -> Result<(Vec<RECT>, Vec<RECT>)> {
         unsafe {
             let all = self.it.ElementFromHandle(bar)?.FindAllBuildCache(TreeScope_Descendants, &self.buttons, &self.with)?;
-            let mut out = vec![];
+            let (mut out, mut taken) = (vec![], vec![]);
             for i in 0..all.Length()? {
                 let e = all.GetElement(i)?;
+                let r = e.CachedBoundingRectangle()?;
+                if windows && (4..1200).contains(&(r.right - r.left)) {
+                    taken.push(r);
+                }
                 if if windows { task(&e.CachedClassName()?.to_string()) } else { app(&e.CachedAutomationId()?.to_string()) } {
-                    let r = e.CachedBoundingRectangle()?;
                     if (12..200).contains(&(r.right - r.left)) && (12..200).contains(&(r.bottom - r.top)) {
                         out.push(r);
                     }
                 }
             }
-            Ok(out)
+            Ok((out, taken))
         }
     }
 }

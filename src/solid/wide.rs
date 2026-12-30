@@ -139,10 +139,46 @@ fn oval8(x: F, y: F, a: F, b: F) -> F {
     k1.below(of(1e-5)).pick(-a.min(b), k0 * (k0 - of(1.0)) / k1)
 }
 
+/// `Block::far`.
+#[target_feature(enable = "avx2,fma")]
+fn block8(b: &Block, p: V8) -> F {
+    let per = 1.0 / b.step;
+    // The first of two points on each side, how far it is on the way to the next, and how far outside.
+    let axis = |v: F, lo: f32, n: usize| {
+        let q = (v - of(lo)) * of(per);
+        let c = q.max(of(0.0)).min(of((n - 1) as f32));
+        let first = _mm256_min_epi32(_mm256_cvttps_epi32(c.0), _mm256_set1_epi32(n as i32 - 2));
+        (first, c - F(_mm256_cvtepi32_ps(first)), q - c)
+    };
+    let ((x, u, ox), (y, v, oy), (z, w, oz)) = (axis(p.0, b.lo.0, b.n[0]), axis(p.1, b.lo.1, b.n[1]), axis(p.2, b.lo.2, b.n[2]));
+    let row = _mm256_set1_epi32(b.n[0] as i32);
+    let side = _mm256_set1_epi32((b.n[0] * b.n[1]) as i32);
+    let at = _mm256_add_epi32(x, _mm256_add_epi32(_mm256_mullo_epi32(y, row), _mm256_mullo_epi32(z, side)));
+    // Two neighbours are read at once: each is half as wide as what is fetched. `far` has one more at its end for that.
+    let two = |i: __m256i| {
+        let g = unsafe { _mm256_i32gather_epi32::<2>(b.far.as_ptr().cast(), i) };
+        let (a, c) = (F(_mm256_cvtepi32_ps(_mm256_srai_epi32::<16>(_mm256_slli_epi32::<16>(g)))), F(_mm256_cvtepi32_ps(_mm256_srai_epi32::<16>(g))));
+        a + (c - a) * u
+    };
+    let four = |i: __m256i| {
+        let a = two(i);
+        a + (two(_mm256_add_epi32(i, row)) - a) * v
+    };
+    let a = four(at);
+    let d = (a + (four(_mm256_add_epi32(at, side)) - a) * w) * of(crate::cloth::FAR / 32767.0);
+    let out = V8(ox, oy, oz).len() * of(b.step);
+    d.max(out).min(d + out).max(d - out)
+}
+
 /// `Bone::far`.
 #[inline(always)]
 fn far8(b: &Bone, p: V8) -> F {
     let q = p.less(same(b.a));
+    if let (Some(k), Some(e)) = (b.block, &b.egg) {
+        let l = |i: usize, m: f32| q.dot(same(e.axes[i])) * of(1.0 / e.radii[i]) + of(m);
+        let far = unsafe { block8(k, V8(l(0, k.middle.0), l(1, k.middle.1), l(2, k.middle.2))) };
+        return far * of(e.radii.iter().fold(f32::MAX, |m, r| m.min(*r)));
+    }
     if let Some(e) = &b.egg {
         let l = |i: usize| q.dot(same(e.axes[i])) * of(1.0 / e.radii[i]);
         let l = V8(l(0), l(1), l(2));
@@ -253,10 +289,12 @@ fn solid8(bones: &[&Bone], sleek: &[&Bone], fur: f32, fuzzy: bool, p: V8) -> F {
     d
 }
 
-/// Up to eight looks. `line` and `sleek` are only lent, so that not every look needs new ones.
+/// What is on the way: all of it, what is sleek, and that and what only takes light away.
+pub type Line<'a> = [Vec<&'a Bone>; 3];
+/// Up to eight looks. `line` is only lent, so that not every look needs a new one.
 #[allow(clippy::too_many_arguments)]
 #[target_feature(enable = "avx2,fma")]
-pub fn look8<'a, S: Skin>(all: &'a [Bone], s: &Scene, skin: &S, rays: &[Ray], fine: f32, line: &mut Vec<&'a Bone>, sleek: &mut Vec<&'a Bone>, out: &mut Vec<Seen>) {
+pub fn look8<'a, S: Skin>(all: &'a [Bone], s: &Scene, skin: &S, rays: &[Ray], fine: f32, [line, sleek, dark]: &mut Line<'a>, out: &mut Vec<Seen>) {
     let nothing = ([0.0; 4], f32::MIN);
     let n = rays.len();
     let mut at = [[0.0f32; 8]; 3];
@@ -267,27 +305,37 @@ pub fn look8<'a, S: Skin>(all: &'a [Bone], s: &Scene, skin: &S, rays: &[Ray], fi
     let (x, y, from) = (F::new(&at[0]), F::new(&at[1]), F::new(&at[2]));
     line.clear();
     sleek.clear();
+    dark.clear();
     let mut hit = of(0.0);
     let (mut top, mut low) = (of(f32::MIN), of(f32::MAX));
     for b in all {
         // `Bone::flat_far`.
         let (dx, dy) = (x - of(b.a.0), y - of(b.a.1));
+        let boxed = b.block.is_some();
         let l = b.along.0 * b.along.0 + b.along.1 * b.along.1;
         let h = if l < 1e-4 { of(0.0) } else { ((dx * of(b.along.0) + dy * of(b.along.1)) * of(1.0 / l)).part() };
-        let beside = hyp8(dx - of(b.along.0) * h, dy - of(b.along.1) * h);
-        let d = beside - of(b.ra.max(b.rb));
+        let (beside, thick) = if boxed {
+            (hyp8((dx.abs() - of(b.half.0)).max(of(0.0)), (dy.abs() - of(b.half.1)).max(of(0.0))), 0.0)
+        } else {
+            (hyp8(dx - of(b.along.0) * h, dy - of(b.along.1) * h), b.ra.max(b.rb))
+        };
+        let d = beside - of(thick);
         let around = s.around(b);
         let felt = d.below(of(b.reach().max(around)));
         if !felt.any() {
+            if d.below(of(b.shades())).any() {
+                dark.push(b);
+            }
             continue;
         }
+        dark.push(b);
         line.push(b);
         if b.sleek {
             sleek.push(b);
         }
-        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, b.ra.max(b.rb) + s.fur + 0.5);
+        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, (if boxed { b.half.2 } else { thick }) + s.fur + 0.5);
         // Over its middle it is as high as it is thick, and lower beside it. What melts together stands out a little.
-        let high = (of((r + 2.0) * (r + 2.0)) - beside * beside).max(of(9.0)).sqrt().min(of(r));
+        let high = if boxed { of(r) } else { (of((r + 2.0) * (r + 2.0)) - beside * beside).max(of(9.0)).sqrt().min(of(r)) };
         top = felt.pick(top.max(of(a.max(c)) + high), top);
         low = felt.pick(low.min(of(a.min(c) - r)), low);
         let close = d.below(of(around));
@@ -329,22 +377,37 @@ pub fn look8<'a, S: Skin>(all: &'a [Bone], s: &Scene, skin: &S, rays: &[Ray], fi
         way = way.plus(same(k).times(field8(line, p.plus(same(k * 0.35)))));
     }
     let way = way.times(of(1.0) / way.len().max(of(1e-6)));
-    let open = (field8(line, p.plus(way.times(of(5.0)))) * of(1.0 / 5.0)).part().all();
+    let open = (field8(dark, p.plus(way.times(of(5.0)))) * of(1.0 / 5.0)).part().all();
     let (alpha, z) = (alpha.all(), at.all());
     let way = [way.0.all(), way.1.all(), way.2.all()];
 
     // Whose colour it is, bone by bone. Only few of them are near enough.
-    let mut nearest = of(f32::MAX);
-    let mut far = [of(0.0); 64];
+    // What is loose keeps its colour to itself, and has none where it is below the skin.
+    let split = line.partition_point(|b| b.limb < LOOSE);
+    let on_loose = if split < line.len() { field8(&line[split..], p).below(field8(&line[..split], p)).bits() } else { 0 };
+    let (mut body, mut loose) = (of(f32::MAX), of(f32::MAX));
+    let mut far = [of(0.0); 128];
     let few = line.len().min(far.len());
     for (b, to) in line.iter().zip(&mut far) {
         *to = far8(b, p);
-        nearest = nearest.min(*to);
     }
-    let mut c = [([0.0f32; 3], 0.0f32); 8];
+    // As in `look`: bones of one thing that have melted together are as near as its surface.
+    let mut i = split.min(few);
+    while i < few {
+        let end = i + line[i..few].partition_point(|b| b.limb == line[i].limb);
+        let least = far[i..end].iter().fold(of(f32::MAX), |m, d| m.min(*d));
+        let high = least - line[i..end].iter().zip(&far[i..end]).fold(of(1e3), |d, (b, far)| melt8(d, *far, b.soft));
+        far[i..end].iter_mut().for_each(|d| *d = *d - high);
+        i = end;
+    }
+    for (b, to) in line.iter().zip(&far) {
+        let of_its_kind = if b.limb < LOOSE { &mut body } else { &mut loose };
+        *of_its_kind = of_its_kind.min(*to);
+    }
+    let mut c = [([0.0f32; 3], 0.0f32, 0.0f32); 8];
     for (b, d) in line[..few].iter().zip(&far) {
-        let w = of(1.0) - (*d - nearest) * of(1.0 / 1.6);
-        let mut bits = of(0.22).below(w).bits();
+        let w = of(1.0) - (*d - if b.limb < LOOSE { body } else { loose }) * of(1.0 / seam(b.limb));
+        let mut bits = of(0.22).below(w).bits() & if b.limb < LOOSE { !on_loose } else { on_loose };
         let w = w.all();
         while bits != 0 {
             let i = bits.trailing_zeros() as usize;
@@ -354,13 +417,16 @@ pub fn look8<'a, S: Skin>(all: &'a [Bone], s: &Scene, skin: &S, rays: &[Ray], fi
                 let w = w[i] * w[i];
                 (0..3).for_each(|k| c[i].0[k] += own[k] * w);
                 c[i].1 += w;
+                c[i].2 += if b.limb < CLOTH { GLINT * w } else { 0.0 };
             }
         }
     }
     for i in 0..n {
         out.push(if alpha[i] > 0.0 {
             let p = V(rays[i].0, rays[i].1, z[i]);
-            let (c, glow) = skin.face(p, c[i].0.map(|v| v / c[i].1.max(1e-4)));
+            let (all, glow) = (c[i].1.max(1e-4), c[i].2);
+            let c = c[i].0.map(|v| v / all);
+            let (c, glow) = if on_loose >> i & 1 == 1 { (c, glow / all) } else { skin.face(p, c) };
             (light(c, glow, V(way[0][i], way[1][i], way[2][i]), open[i], alpha[i]), z[i])
         } else {
             nothing

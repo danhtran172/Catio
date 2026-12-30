@@ -58,20 +58,65 @@ pose! {
     wink = 0.0, tongue = 0.0,
     /// The lids slant: 1 cross, -1 worried. Where the pupils go, from -1 to 1. The lips: 1 a broad smile, -1 a frown.
     brow = 0.0, aside = 0.0, lips = 0.0,
+    /// The mouth of somebody who has to smile and does not want to: one straight line from cheek to cheek. 0 to 1.
+    prim = 0.0,
     /// Eyes full of water that runs down, and a mouth far larger than a cat's should be: 0 to 1.
     tears = 0.0, gape = 0.0,
     /// Where the pupils go, from -1 (down) to 1: up until there is hardly anything left of them.
     aloft = 0.0,
     /// A thread of drool, and a tongue that hangs far out of the mouth: 0 to 1.
     drool = 0.0, loll = 0.0,
+    /// A drop that has let go of the thread, from there to the floor, the puddle it makes, and spit that flies out of the mouth: 0 to 1.
+    drip = 0.0, pool = 0.0, spray = 0.0,
+    /// Each pupil goes its own way, away from the nose; a jaw that drops as far as it can; and cheeks like cushions: 0 to 1.
+    stray = 0.0, howl = 0.0, jowl = 0.0,
+    /// It is not quite here: the third lid slides over the eyes from the nose, and the lower one comes up. 0 to 1.
+    haw = 0.0,
+    /// A mouth so wide open that there is hardly any face left: 0 to 1.
+    pop = 0.0,
     /// The light it has seen, behind it, and the little wheel on its forehead that goes round while it thinks: 0 to 1.
     halo = 0.0, wheel = 0.0,
     /// Head over heels (radians), and how far the whole cat is off the ground.
     flip = 0.0, air = 0.0,
+    /// Held by the skin of its neck, 0 to 1.
+    scruff = 0.0,
     /// How far the fur stands on end, and how far the lips are off the teeth: 0 to 1.
     puff = 0.0, snarl = 0.0,
     /// How far beside the middle it walks when it turns: a circle of this size.
     ring = 0.0,
+    /// How far it is from grown up: 1 a kitten of a month, 0 a cat. All the other numbers are those of a cat: see `fitted`.
+    young = 0.0,
+}
+/// How far the chin is below the middle of the head.
+const CHIN: f32 = 14.4;
+impl Pose {
+    pub fn aged(self, young: f32) -> Pose {
+        Pose { young, ..self }
+    }
+    /// The body of a kitten is that much smaller than its head would have it.
+    pub fn small(&self) -> f32 {
+        1.0 - 0.36 * self.young
+    }
+    /// The same pose on the body it really has. The head of a kitten is as large as that of a cat, in these units, and everything below it is small.
+    pub fn fitted(&self) -> Pose {
+        if self.young <= 0.0 {
+            return *self;
+        }
+        let k = self.small();
+        let mut p = *self;
+        for v in [
+            &mut p.hip_x, &mut p.hip_y, &mut p.hip_r, &mut p.chest_x, &mut p.chest_y, &mut p.chest_r, &mut p.head_x, &mut p.head_z, &mut p.arch, &mut p.fn_x, &mut p.fn_y, &mut p.ff_x, &mut p.ff_y,
+            &mut p.bn_x, &mut p.bn_y, &mut p.bf_x, &mut p.bf_y, &mut p.spread, &mut p.hind, &mut p.tail_at, &mut p.ring,
+        ] {
+            *v *= k;
+        }
+        // What lies on the ground still does.
+        p.head_y = (p.head_y + CHIN) * k - CHIN;
+        // A short one, and it bends as far.
+        p.tail_l *= k * (1.0 - 0.18 * self.young);
+        p.coil /= k;
+        p
+    }
 }
 
 macro_rules! acts {
@@ -711,37 +756,34 @@ pub fn pose(act: Act, t: f32, stride: f32) -> Pose {
             ..base
         },
         Act::Dangle => {
+            // By the scruff, as its mother did it: the back level, and everything else hangs down.
             let s = (t * 5.0).sin();
             Pose {
-                front: 0.55,
-                hip_x: 1.0,
-                hip_y: -25.0,
-                hip_r: 13.5,
-                chest_x: 0.0,
-                chest_y: -43.0,
-                chest_r: 12.0,
-                head_x: 2.0,
-                head_y: -67.0,
-                turn: 0.1,
-                nod: 0.1,
-                fn_x: 13.0 + s,
-                fn_y: -36.0,
-                ff_x: 13.0 - s,
-                ff_y: -36.0,
-                bn_x: 9.0 - s * 1.6,
-                bn_y: -9.0,
-                bf_x: 9.0 + s * 1.6,
-                bf_y: -9.0,
-                spread: 7.0,
-                tail_a: 1.9,
-                bend: -0.8,
-                curl: -0.9,
-                tail_at: 9.0,
+                scruff: 1.0,
+                hip_x: -14.0,
+                hip_y: -33.0,
+                chest_x: 12.0,
+                chest_y: -38.0,
+                head_x: 28.0,
+                head_y: -45.0,
+                turn: 0.22,
+                nod: 0.45,
+                fn_x: 13.0 + s * 1.4,
+                fn_y: -4.0,
+                ff_x: 17.0 - s * 1.4,
+                ff_y: -6.0,
+                bn_x: -12.0 - s * 1.8,
+                bn_y: -1.5,
+                bf_x: -7.0 + s * 1.8,
+                bf_y: -3.5,
+                tail_a: 2.2,
+                bend: -0.5,
+                curl: -0.6,
                 tail_l: 34.0,
-                wag: 0.3,
+                wag: 0.25,
                 pupil: 0.84,
-                ear_l: 0.3,
-                ear_r: 0.3,
+                ear_l: 0.35,
+                ear_r: 0.35,
                 ..base
             }
         }
@@ -925,6 +967,21 @@ mod tests {
             }
             let (_, stride) = g.speed();
             assert!(on > 300 && (sum / on as f32 / stride - 1.0).abs() < 0.03, "{g:?}: {} instead of {stride}", sum / on as f32);
+        }
+    }
+    /// The body of a kitten is small all over: its paws are on the ground where those of a cat are, and its chin as well.
+    #[test]
+    fn a_kitten_does_the_same_on_a_smaller_body() {
+        for a in Act::ALL {
+            let p = pose(*a, 0.4, 0.3);
+            assert_eq!(p.fitted(), p);
+            let (y, f) = (p.aged(1.0), p.aged(1.0).fitted());
+            let k = y.small();
+            assert!((0.5..0.8).contains(&k) && (f.head_y + CHIN - (p.head_y + CHIN) * k).abs() < 1e-3);
+            for (v, w) in [(p.fn_x, f.fn_x), (p.bn_y, f.bn_y), (p.hip_y, f.hip_y), (p.chest_r, f.chest_r), (p.coil, f.coil * k * k)] {
+                assert!((v * k - w).abs() < 1e-3, "{a:?}");
+            }
+            assert_eq!((f.eye, f.roll, f.mouth), (p.eye, p.roll, p.mouth));
         }
     }
     #[test]

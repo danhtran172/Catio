@@ -70,7 +70,8 @@ impl Fur {
     pub fn dark(&self) -> bool {
         self.base >> 16 < 0x34
     }
-    /// Its colours for a small sample: most of it, the other one, and a third.
+    /// Its colours: most of it, the other one, and a third.
+    #[cfg(test)]
     pub fn shades(&self) -> [u32; 3] {
         match self.coat {
             Coat::Plain | Coat::Bare => [self.base; 3],

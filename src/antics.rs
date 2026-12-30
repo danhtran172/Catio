@@ -21,7 +21,7 @@ pub const FLY: f32 = 4.6;
 /// Seconds for one hunt after its own tail.
 pub const HUNT: f32 = 4.6;
 /// Seconds for one song of the cat that spins.
-pub const OIIA: f32 = 3.1;
+pub const OIIA: f32 = 4.4;
 /// Seconds until the drool has been let down and drawn up again.
 pub const DROOL: f32 = 3.8;
 /// Where the fly is that it wants to catch, as long as there is one: ahead, and down.
@@ -1358,27 +1358,44 @@ fn meme(act: Act, t: f32, base: Pose, sit: Pose) -> Pose {
         Act::Oiia => {
             // It stands there and sings, and off it goes.
             let x = t % OIIA;
-            let turns = TAU * 6.0 * ease(0.7, 2.7, x);
-            let fast = hold(0.75, 1.1, 2.3, 2.65, x);
+            let turns = TAU * 4.0 * ease(0.7, 4.0, x);
+            let fast = hold(0.8, 1.4, 3.3, 3.9, x);
             Pose {
                 spin: -turns,
                 front: 0.7 * (1.0 - fast),
                 turn: 0.1,
                 head_x: 14.0 - 5.0 * fast,
                 nod: -0.15,
-                mouth: 0.3 + 0.5 * (t * 15.0).sin().max(0.0),
+                mouth: 0.3 + 0.5 * (t * 11.0).sin().max(0.0),
                 gape: 0.35,
                 pupil: 0.8,
                 ear_l: 0.35 * fast,
                 ear_r: 0.35 * fast,
                 tail_a: -2.3,
-                high: 1.0 + 0.03 * (t * 15.0).sin() * fast,
+                high: 1.0 + 0.03 * (t * 11.0).sin() * fast,
                 ..base
             }
         }
         Act::Pop => {
-            let k = hold(0.0, 0.18, 0.5, 0.62, (t * 2.4).fract());
-            Pose { front: 0.75, turn: 0.05, head_x: 5.0 + k, head_y: sit.head_y - 1.2 * k, nod: -0.34 * k, mouth: 1.1 * k, gape: 0.8 * k, pupil: 0.7, wag: 0.03, ..sit }
+            // Shut, and at once as wide as it goes, with its nose in the air.
+            let k = hold(0.0, 0.14, 0.62, 0.76, (t * 1.9).fract());
+            Pose {
+                front: 0.75,
+                turn: 0.05,
+                chest_y: -28.5 - 1.5 * k,
+                head_x: 5.0 + 1.5 * k,
+                head_y: sit.head_y - 8.0 * k,
+                nod: -1.55 * k,
+                eye: 1.0 - 0.45 * k,
+                brow: 0.55 * k,
+                pupil: 0.62,
+                mouth: k,
+                pop: k,
+                ear_l: 0.30 * k,
+                ear_r: 0.30 * k,
+                wag: 0.03,
+                ..sit
+            }
         }
         Act::Cry => {
             let sob = (t * 9.0).sin() * hold(0.0, 0.1, 0.5, 0.7, (t * 0.7).fract());
@@ -1492,7 +1509,23 @@ fn meme(act: Act, t: f32, base: Pose, sit: Pose) -> Pose {
             let k = hold(0.3, 0.5, 3.4, 3.8, t % 4.4);
             Pose { front: 0.75, turn: 0.05 + 0.5 * k, head_x: 4.0, head_a: 0.05 * k, eye: 1.0 - 0.36 * k, aside: k, pupil: 0.5, lips: -0.45 * k, ear_l: 0.15 * k, ear_r: 0.15 * k, wag: 0.02, ..sit }
         }
-        Act::Polite => Pose { front: 0.8, turn: 0.0, head_x: 5.0, chest_y: -29.5, eye: 0.93, pupil: 0.5, lips: ease(0.1, 0.5, t), wag: 0.0, ..sit },
+        Act::Polite => {
+            // Upright, with round eyes that look right at you, and then only the mouth moves.
+            let k = ease(0.0, 0.25, t);
+            Pose {
+                front: 0.80,
+                turn: 0.0,
+                chest_y: -30.0,
+                head_x: 5.0,
+                head_y: sit.head_y - 2.0 * k,
+                nod: -0.06 * k,
+                eye: 1.0 - 0.13 * k,
+                pupil: 0.62 - 0.50 * k,
+                prim: ease(0.25, 0.8, t),
+                wag: 0.0,
+                ..sit
+            }
+        }
         Act::Shock => {
             let k = ease(0.05, 0.16, t);
             let s = (t * 38.0).sin() * hold(0.05, 0.1, 0.5, 0.9, t);
@@ -1540,54 +1573,59 @@ fn meme(act: Act, t: f32, base: Pose, sit: Pose) -> Pose {
             }
         }
         Act::Drool => {
-            // Longer and longer. Then it is drawn up again, and it begins anew.
+            // It stares up at it, and forgets to shut its mouth. The thread gets longer and longer, until the drop at its end lets go.
             let x = t % DROOL;
-            let k = ease(0.15, 0.5, t);
-            let slurp = hold(3.1, 3.25, 3.4, 3.6, x);
+            let k = ease(0.1, 0.45, t);
+            let snap = ease(2.75, 2.9, x);
             Pose {
-                front: 0.78,
-                turn: 0.05,
+                front: 0.8,
+                turn: 0.03,
+                chest_y: -30.5,
                 head_x: 6.0,
-                head_y: sit.head_y - 1.5 * k - 1.5 * slurp,
-                head_a: 0.03 * (t * 1.3).sin(),
-                nod: -0.12 * k,
-                pupil: 0.62 + 0.6 * k,
-                mouth: (0.72 + 0.06 * (t * 5.0).sin()) * k * (1.0 - 0.75 * slurp),
-                gape: 0.25,
-                lips: -0.35 * k,
-                ear_l: 0.12 * k,
-                ear_r: 0.12 * k,
-                drool: ease(0.3, 2.9, x) * (1.0 - ease(3.1, 3.3, x)),
-                wag: 0.05,
+                head_y: sit.head_y - 3.5 * k + 0.5 * (t * 1.7).sin(),
+                head_a: 0.09 * k,
+                nod: -0.36 * k,
+                pupil: 0.62 + 0.53 * k,
+                aloft: 0.49 * k,
+                mouth: (0.62 + 0.10 * snap * (1.0 - ease(2.9, 3.3, x))) * k,
+                howl: 0.3 * k,
+                ear_l: 0.3 * k,
+                ear_r: 0.3 * k,
+                drool: k * (0.24 + 0.76 * ease(0.1, 2.7, x) * (1.0 - snap)),
+                drip: ease(2.75, 2.76, x) * ((x - 2.75) / 0.4).clamp(0.0, 1.0),
+                pool: 0.55 * ease(3.1, 3.35, t) + 0.45 * ease(3.1 + DROOL, 3.35 + DROOL, t),
+                wag: 0.03,
                 ..sit
             }
         }
         Act::Cough => {
-            // Three times, and a look that asks for help.
+            // It draws breath, and then it comes, three times. Each one goes through all of it.
             let x = t % 2.3;
-            let hack = [0.1, 0.5, 0.9].iter().map(|a| hold(*a, a + 0.09, a + 0.13, a + 0.34, x)).sum::<f32>();
+            let at = [0.35, 0.75, 1.15];
+            let hack = at.iter().map(|a| hold(*a, a + 0.07, a + 0.13, a + 0.36, x)).sum::<f32>();
+            let breath = hold(0.0, 0.25, 0.3, 0.4, x);
             let k = ease(0.0, 0.15, t);
             Pose {
                 front: 0.75,
-                turn: 0.1,
-                chest_x: 1.0 + 1.5 * hack,
-                chest_y: -28.5 + 1.0 * hack,
-                head_x: 5.0 + 5.5 * hack,
-                head_y: sit.head_y + 1.5 + 4.0 * hack,
-                head_a: -0.12 * k + 0.05 * (t * 31.0).sin() * hack,
-                nod: 0.02 + 0.1 * hack,
-                eye: 1.0 - 0.1 * hack,
-                pupil: 0.3,
-                aside: 0.75 * k,
-                aloft: 0.3 * k,
-                mouth: k * (0.62 + 0.38 * hack),
-                gape: 0.35 * k,
-                loll: k * (0.42 + 0.2 * hack),
-                lips: -0.6 * k,
-                ear_l: 1.15 * k,
-                ear_r: 1.0 * k,
-                wide: 1.0 + 0.03 * hack,
-                high: 1.0 - 0.03 * hack,
+                turn: 0.10,
+                chest_x: 2.0 + 3.0 * hack,
+                chest_y: -26.0 - 2.5 * breath + 2.5 * hack,
+                head_x: 7.5 - 2.5 * breath + 5.0 * hack,
+                head_y: sit.head_y + 4.0 * k - 5.0 * breath + 5.0 * hack,
+                head_a: -0.20 * k + 0.05 * (t * 31.0).sin() * hack,
+                nod: 0.05 * k - 0.30 * breath + 0.22 * hack,
+                // Screwed up a little. One looks past you on the left and one on the right, but both of them ahead.
+                eye: 1.0 - 0.36 * k,
+                pupil: 0.62 + 0.14 * k,
+                stray: 0.8 * k,
+                mouth: k * (0.55 + 0.45 * hack),
+                howl: k * (0.60 + 0.40 * hack),
+                loll: 0.10 * hack,
+                ear_l: 1.22 * k,
+                ear_r: 1.05 * k,
+                spray: at.iter().map(|a| ((x - a - 0.04) / 0.36).clamp(0.0, 1.0)).filter(|s| *s < 1.0).fold(0.0, f32::max),
+                wide: 1.0 + 0.04 * hack,
+                high: 1.0 - 0.05 * hack,
                 wag: 0.08,
                 ..sit
             }
@@ -1595,47 +1633,51 @@ fn meme(act: Act, t: f32, base: Pose, sit: Pose) -> Pose {
         Act::Ascend => {
             // The eyes first, then the tongue, and then there is light.
             let k = ease(0.1, 0.6, t);
+            let gone = ease(0.3, 0.7, t);
             Pose {
-                front: 0.72,
+                front: 0.76,
                 turn: 0.05,
-                chest_y: -29.5,
-                head_x: 4.0,
-                head_y: sit.head_y - 2.0 * k + 0.7 * (t * 2.6).sin() * k,
-                head_a: 0.1 * k + 0.02 * (t * 2.1).sin(),
+                chest_y: -30.0,
+                head_x: 4.5,
+                head_y: sit.head_y - 3.0 * k + 0.7 * (t * 2.6).sin() * k,
+                head_a: 0.10 * k + 0.02 * (t * 2.1).sin(),
                 nod: -0.16 * k,
-                eye: 1.0 - 0.3 * k,
-                pupil: 0.35,
-                aloft: k,
-                mouth: 0.85 * ease(0.3, 0.7, t),
-                gape: 0.3 * k,
-                loll: ease(0.4, 0.9, t) * (0.96 + 0.04 * (t * 6.0).sin()),
-                lips: 0.35 * k,
-                ear_l: 0.1 * k,
-                ear_r: 0.1 * k,
-                halo: ease(0.6, 1.1, t) * (0.92 + 0.08 * (t * 7.0).sin()),
+                eye: 1.0 - 0.40 * k,
+                brow: 0.55 * k,
+                pupil: 0.62 - 0.2 * k,
+                stray: 0.7 * k,
+                haw: k,
+                aloft: 0.42 * k,
+                mouth: gone,
+                howl: 0.6 * gone,
+                loll: 0.85 * ease(0.4, 0.9, t) * (0.96 + 0.04 * (t * 6.0).sin()),
+                jowl: k,
+                ear_l: 0.2 * k,
+                ear_r: 0.2 * k,
+                halo: ease(0.6, 0.85, t) * (0.92 + 0.08 * (t * 7.0).sin()),
                 wag: 0.0,
                 ..sit
             }
         }
         Act::Load => {
-            // Nobody is at home. Now and then it blinks.
+            // It looks at nothing, down there beside it. Now and then it blinks.
             let k = ease(0.05, 0.5, t);
             let blink = hold(2.6, 2.68, 2.74, 2.9, t % 3.7);
             Pose {
-                front: 0.7,
-                turn: 0.12,
+                front: 0.45,
+                turn: 0.25 + 0.12 * k,
                 chest_y: -28.0,
-                head_x: 6.0,
-                head_y: sit.head_y + 2.5 * k,
-                nod: 0.2 * k,
-                eye: (1.0 - 0.2 * k) * (1.0 - blink),
-                brow: -0.45 * k,
-                pupil: 0.6,
-                aloft: -0.9 * k,
-                aside: -0.35 * k,
-                lips: -0.4 * k,
-                ear_l: 0.3 * k,
-                ear_r: 0.2 * k,
+                head_x: 5.0 + 2.5 * k,
+                head_y: sit.head_y + 4.0 * k,
+                head_a: 0.08 * k,
+                nod: 0.62 * k,
+                eye: (1.0 - 0.41 * k) * (1.0 - blink),
+                brow: -0.6 * k,
+                pupil: 0.62 + 0.52 * k,
+                aloft: -1.0 * k,
+                lips: -0.7 * k,
+                ear_l: 0.62 * k,
+                ear_r: 0.62 * k,
                 wheel: ease(0.2, 0.5, t),
                 wag: 0.0,
                 ..sit

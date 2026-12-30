@@ -2,6 +2,7 @@
 //! There is no mesh, so nothing creases or tears, whatever the pose.
 //!
 //! Space as the viewer sees it: x to the right, y up, z towards the eye.
+use crate::cloth::Block;
 use std::ops::{Add, Mul, Sub};
 
 #[cfg(target_arch = "x86_64")]
@@ -104,6 +105,10 @@ pub struct Bone {
     pub part: u8,
     egg: Option<Egg>,
     shell: Option<Shell>,
+    /// Something with a shape of its own. Then `egg` says how it lies and how much larger than its model it is.
+    block: Option<&'static Block>,
+    /// How far that goes from its middle, seen from here: to the side, up, and towards you.
+    half: V,
     /// Which stretch of the whole limb it is.
     pub span: (f32, f32),
     /// Nothing ruffles it.
@@ -120,17 +125,66 @@ impl Bone {
         // A ball, or one inside the other.
         let (long, slope) = if long <= d.abs() || long < 0.03 { (0.0, 0.0) } else { (long, d / long) };
         let rise = (1.0 - slope * slope).sqrt();
-        Bone { long, slope, rise, a, along, inv: 1.0 / along.dot(along).max(1e-4), ra, rb, soft, limb, part, egg: None, shell: None, span: (0.0, 1.0), sleek: false }
+        Bone { long, slope, rise, a, along, inv: 1.0 / along.dot(along).max(1e-4), ra, rb, soft, limb, part, egg: None, shell: None, block: None, half: V::default(), span: (0.0, 1.0), sleek: false }
     }
     pub fn egg(part: u8, at: V, egg: Egg, soft: f32) -> Bone {
         let r = egg.radii.iter().fold(0.0f32, |m, r| m.max(*r));
         Bone { egg: Some(egg), ..Bone::new(0, part, at, r, at, r, soft) }
+    }
+    /// A thing from Blender: its origin, its axes, and how much larger than its model it is along them.
+    pub fn block(limb: u8, part: u8, b: &'static Block, at: V, axes: [V; 3], by: [f32; 3]) -> Bone {
+        // The ball around it says where it can be seen.
+        let middle = at + axes[0] * (b.middle.0 * by[0]) + axes[1] * (b.middle.1 * by[1]) + axes[2] * (b.middle.2 * by[2]);
+        let r = b.round * by.iter().fold(0.0f32, |m, k| m.max(*k));
+        let h = [b.half.0 * by[0], b.half.1 * by[1], b.half.2 * by[2]];
+        let half = (0..3).fold(V::default(), |s, i| s + V(axes[i].0.abs(), axes[i].1.abs(), axes[i].2.abs()) * h[i]);
+        Bone { egg: Some(Egg { axes, radii: by }), block: Some(b), half, limb, ..Bone::new(limb, part, middle, r, middle, r, 0.01) }
+    }
+    /// Where a point is in the model.
+    fn inner(b: &Block, e: &Egg, q: V) -> V {
+        b.middle + V(q.dot(e.axes[0]) / e.radii[0], q.dot(e.axes[1]) / e.radii[1], q.dot(e.axes[2]) / e.radii[2])
+    }
+    /// Balls that fill it: two at its ends, or one at each point of a thing from Blender.
+    #[cfg(test)]
+    pub fn balls(&self) -> Vec<(V, f32)> {
+        match (self.block, &self.egg) {
+            (Some(b), Some(e)) => b.solid().map(|p| p - b.middle).map(|p| (self.a + e.axes[0] * (p.0 * e.radii[0]) + e.axes[1] * (p.1 * e.radii[1]) + e.axes[2] * (p.2 * e.radii[2]), 0.0)).collect(),
+            _ => vec![(self.a, self.ra), (self.a + self.along, self.rb)],
+        }
+    }
+    /// Which of its two colours a thing from Blender has there, and how much light gets there.
+    pub fn ink(&self, p: V) -> Option<(f32, f32)> {
+        let (b, e) = (self.block?, self.egg.as_ref()?);
+        Some(b.ink(Bone::inner(b, e, p - self.a)))
+    }
+    /// The same for one with four of them.
+    pub fn inks(&self, p: V) -> Option<([f32; 4], f32)> {
+        let (b, e) = (self.block?, self.egg.as_ref()?);
+        Some(b.inks(Bone::inner(b, e, p - self.a)))
     }
     pub fn sleek(self) -> Bone {
         Bone { sleek: true, ..self }
     }
     pub fn in_limb(self, limb: u8) -> Bone {
         Bone { limb, ..self }
+    }
+    pub fn limb(&self) -> u8 {
+        self.limb
+    }
+    pub fn soft(self, soft: f32) -> Bone {
+        Bone { soft, ..self }
+    }
+    pub fn is_egg(&self) -> bool {
+        self.egg.is_some()
+    }
+    /// Cloth over a stretch of it, `by` thicker, and moved a little.
+    pub fn cloth(&self, limb: u8, part: u8, from: f32, to: f32, by: f32, shift: V) -> Bone {
+        if let Some(e) = self.egg {
+            return Bone::egg(part, self.a + shift, Egg { radii: e.radii.map(|r| r + by), ..e }, self.soft).in_limb(limb);
+        }
+        let at = |s: f32| (self.a + self.along * s + shift, self.ra + (self.rb - self.ra) * s + by);
+        let ((a, ra), (b, rb)) = (at(from), at(to));
+        Bone::new(limb, part, a, ra, b, rb, self.soft)
     }
     pub fn shell(self, s: Shell) -> Bone {
         Bone { shell: Some(s), ..self }
@@ -156,6 +210,9 @@ impl Bone {
     }
     pub fn far(&self, p: V) -> f32 {
         let q = p - self.a;
+        if let (Some(b), Some(e)) = (self.block, &self.egg) {
+            return b.far(Bone::inner(b, e, q)) * e.radii.iter().fold(f32::MAX, |m, r| m.min(*r));
+        }
         if let Some(e) = &self.egg {
             let l = [0, 1, 2].map(|i| q.dot(e.axes[i]) / e.radii[i]);
             let k0 = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
@@ -199,9 +256,20 @@ impl Bone {
             self.soft
         }
     }
+    /// How far around it it gets darker. What one wears throws a soft shadow on what is beside it, and that must not end all of a sudden.
+    fn shades(&self) -> f32 {
+        if self.limb >= CLOTH {
+            SHADE
+        } else {
+            0.0
+        }
+    }
     /// Not nearer than this to a point of the picture.
     fn flat_far(&self, x: f32, y: f32) -> f32 {
         let (dx, dy) = (x - self.a.0, y - self.a.1);
+        if self.block.is_some() {
+            return hyp((dx.abs() - self.half.0).max(0.0), (dy.abs() - self.half.1).max(0.0));
+        }
         let l = self.along.0 * self.along.0 + self.along.1 * self.along.1;
         let h = if l < 1e-4 { 0.0 } else { ((dx * self.along.0 + dy * self.along.1) / l).clamp(0.0, 1.0) };
         hyp(dx - self.along.0 * h, dy - self.along.1 * h) - self.ra.max(self.rb)
@@ -215,8 +283,22 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 }
 /// How softly a limb melts into the trunk.
 const JOINT: f32 = 5.0;
+/// How far around something to wear it gets darker.
+const SHADE: f32 = 8.0;
 /// Limbs from this one on are no part of the body: they touch it, and do not melt into it.
 pub const LOOSE: u8 = 6;
+/// How much they shine by themselves.
+const GLINT: f32 = 0.3;
+/// And from this one on it is something to wear. That does not shine, and has clean seams.
+pub const CLOTH: u8 = 9;
+/// Over how much of the surface the colour of one bone goes over into that of the next.
+fn seam(limb: u8) -> f32 {
+    if limb < CLOTH {
+        1.6
+    } else {
+        0.45
+    }
+}
 fn joint(limb: u8) -> f32 {
     if limb < LOOSE {
         JOINT
@@ -225,7 +307,8 @@ fn joint(limb: u8) -> f32 {
     }
 }
 
-fn field(bones: &[Bone], p: V) -> f32 {
+/// How far a point is from the surface.
+pub fn field(bones: &[Bone], p: V) -> f32 {
     felt(bones, p, |_, _| {})
 }
 /// The same, and `each` hears of every bone and how far it is.
@@ -317,7 +400,13 @@ type Seen = ([f32; 4], f32);
 impl Scene<'_> {
     /// How far around a bone there is something to see.
     fn around(&self, b: &Bone) -> f32 {
-        self.fur + self.bristle * (self.stands)(b.part).max(0.0) + 1.5 / self.scale
+        // Where two of them melt together the surface is outside of both, by up to a quarter of how softly they do.
+        self.fur + self.bristle * (self.stands)(b.part).max(0.0) + 1.5 / self.scale + b.reach() * 0.25
+    }
+    /// How far around it it has to be known. Cloth holds down hair that would stand high above it.
+    fn felt_from(&self, b: &Bone) -> f32 {
+        let held = if b.limb >= CLOTH && self.bristle > 0.05 { self.bristle + 4.0 } else { 0.0 };
+        b.reach().max(self.around(b)).max(held)
     }
 }
 /// Premultiplied blue, green, red, alpha, and where its corner goes.
@@ -339,6 +428,9 @@ pub fn render(s: &Scene, skin: &impl Skin) -> Picture {
 }
 /// With many looks at once, or one by one.
 pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
+    if s.bones.is_empty() {
+        return Picture { w: 1, h: 1, dots: vec![0; 4], ..Picture::default() };
+    }
     // Hair that stands is looked at one by one.
     let wide = wide && s.bristle <= 0.05;
     // Hair stands only where there is any.
@@ -356,16 +448,20 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
     let w = ((s.at.0 + (hi.0 + reach) * s.scale).ceil() as i32 - x0).clamp(1, 4000) as usize;
     let h = ((s.at.1 - (lo.1 - reach) * s.scale).ceil() as i32 - y0).clamp(1, 4000) as usize;
     let mut dots = vec![0u8; w * h * 4];
-    // Small pictures get four looks at each dot.
-    let n = if s.scale < 1.3 { 2 } else { 1 };
-    let fine = s.scale * n as f32;
+    // Edges get a few looks at each dot, also where one thing lies on another: nothing is jagged, at no size.
+    // No two of them are above or beside each other, so that an edge that is nearly straight goes over just as softly.
+    let fine = s.scale * 2.0;
+    let few = [(0.375, 0.125), (0.875, 0.375), (0.125, 0.625), (0.625, 0.875)];
+    let many = [(0.5625, 0.0625), (0.1875, 0.1875), (0.8125, 0.3125), (0.4375, 0.4375), (0.0625, 0.5625), (0.6875, 0.6875), (0.3125, 0.8125), (0.9375, 0.9375)];
+    // Where only the colour changes, and in small pictures, a few will do.
+    let looks = |edge: bool| if edge && s.scale >= 1.3 { &many[..] } else { &few[..] };
     // Squares about as large as a paw: few bones matter to each of them.
     let tile = ((s.scale * 12.0).round() as usize).clamp(4, 16);
     let strips: Vec<_> = dots.chunks_mut(w * 4 * tile).enumerate().collect();
     // A large picture is worth a few threads.
     let hands = if w * h > if s.bristle > 0.05 { 6_000 } else { 30_000 } { 4 } else { 1 };
     let strip = |(row, dots): (usize, &mut [u8])| {
-        let (mut near, mut paws, mut line): (Vec<Bone>, Vec<Bone>, Vec<Bone>) = (vec![], vec![], vec![]);
+        let (mut near, mut paws, mut line, mut dark): (Vec<Bone>, Vec<Bone>, Vec<Bone>, Vec<Bone>) = (vec![], vec![], vec![], vec![]);
         let (mut rays, mut seen): (Vec<Ray>, Vec<Seen>) = (vec![], vec![]);
         let ty = row * tile;
         let high = tile.min(h - ty);
@@ -381,14 +477,17 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
                 let rough = |x: usize, y: i32| {
                     let at = |x: usize, y: i32| middle[(y + 1) as usize * w + x];
                     let c = at(x, y);
-                    [at(x.saturating_sub(1), y), at((x + 1).min(w - 1), y), at(x, y - 1), at(x, y + 1)].iter().any(|o| (0..4).any(|i| (c.0[i] - o.0[i]).abs() > if i == 3 { 0.02 } else { much }))
+                    let around = [at(x.saturating_sub(1), y), at((x + 1).min(w - 1), y), at(x, y - 1), at(x, y + 1)];
+                    let differs = around.iter().any(|o| (0..4).any(|i| (c.0[i] - o.0[i]).abs() > if i == 3 { 0.02 } else { much }));
+                    // An edge is where it ends, or where one thing is before another.
+                    differs.then(|| around.iter().any(|o| (c.0[3] - o.0[3]).abs() > 0.02 || (c.1 - o.1).abs() > 0.5 + 1.0 / s.scale))
                 };
-                let again: Vec<(usize, i32)> = if pass == 0 { vec![] } else { (first..rows).flat_map(|y| (tx..tx + broad).map(move |x| (x, y))).filter(|p| n == 2 && rough(p.0, p.1)).collect() };
+                let again: Vec<(usize, i32, bool)> = if pass == 0 { vec![] } else { (first..rows).flat_map(|y| (tx..tx + broad).map(move |x| (x, y))).filter_map(|(x, y)| Some((x, y, rough(x, y)?))).collect() };
                 if pass == 0 || !again.is_empty() {
                     let (cx, cy) = ((x0 as f32 + tx as f32 + tile as f32 / 2.0 - s.at.0) / s.scale, -(y0 as f32 + ty as f32 + tile as f32 / 2.0 - s.at.1) / s.scale);
                     let half = (tile as f32 * 0.71 + 1.0) / s.scale;
                     near.clear();
-                    near.extend(s.bones.iter().filter(|b| b.flat_far(cx, cy) < half + b.reach().max(around(b))));
+                    near.extend(s.bones.iter().filter(|b| b.flat_far(cx, cy) < half + s.felt_from(b).max(b.shades())));
                     paws.clear();
                     if let Some(f) = s.over_edge {
                         paws.extend(near.iter().filter(|b| f(b.part)));
@@ -404,29 +503,33 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
                     }
                     rays.extend((first..rows).flat_map(|y| (tx..tx + broad).map(move |x| (x, y))).map(|(x, y)| ray(x, y, 0.5, 0.5, f32::MAX)));
                 } else {
-                    for &(x, y) in &again {
+                    for &(x, y, edge) in &again {
                         // Nothing here is much nearer than what lies around it.
                         let from = (0..3).flat_map(|dy| (x.saturating_sub(1)..(x + 2).min(w)).map(move |x| (dy, x))).fold(f32::MIN, |m, (dy, x)| m.max(middle[(y as usize + dy) * w + x].1))
                             + 1.5
                             + 0.8 / s.scale;
-                        rays.extend([(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)].map(|(dx, dy)| ray(x, y, dx, dy, from)));
+                        rays.extend(looks(edge).iter().map(|(dx, dy)| ray(x, y, *dx, *dy, from)));
                     }
                 }
                 let below = |py: f32| s.over_edge.is_some() && py < 0.0;
                 let mut see = |(px, py, from): (f32, f32, f32)| {
                     let bones = if below(py) { &paws } else { &near };
                     line.clear();
+                    dark.clear();
                     let mut hit = false;
                     for b in bones {
                         let d = b.flat_far(px, py);
                         let reach = around(b);
                         hit |= d < reach;
-                        if d < b.reach().max(reach) {
+                        if d < s.felt_from(b) {
                             line.push(*b);
+                        }
+                        if d < s.felt_from(b).max(b.shades()) {
+                            dark.push(*b);
                         }
                     }
                     if hit {
-                        look(&line, s, skin, px, py, fine, from)
+                        look(&line, &dark, s, skin, px, py, fine, from)
                     } else {
                         ([0.0; 4], f32::MIN)
                     }
@@ -434,13 +537,13 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
                 if wide {
                     #[cfg(target_arch = "x86_64")]
                     {
-                        let (mut line, mut sleek, mut i) = (vec![], vec![], 0);
+                        let (mut line, mut i) = (Default::default(), 0);
                         while i < rays.len() {
                             // Those above an edge and those below it do not see the same.
                             let low = below(rays[i].1);
                             let n = rays[i..].iter().take(8).take_while(|r| below(r.1) == low).count();
                             // Whoever says `wide` has asked the processor.
-                            unsafe { wide::look8(if low { &paws } else { &near }, s, skin, &rays[i..i + n], fine, &mut line, &mut sleek, &mut seen) };
+                            unsafe { wide::look8(if low { &paws } else { &near }, s, skin, &rays[i..i + n], fine, &mut line, &mut seen) };
                             i += n;
                         }
                     }
@@ -453,12 +556,14 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
                     }
                     continue;
                 }
-                let mut fours = again.iter().zip(seen.chunks(4)).peekable();
+                let (mut finer, mut rest) = (again.iter().peekable(), &seen[..]);
                 for y in 0..high {
                     for x in tx..tx + broad {
                         let mut c = middle[(y + 1) * w + x].0;
-                        if let Some((_, four)) = fours.next_if(|f| *f.0 == (x, y as i32)) {
-                            c = [0, 1, 2, 3].map(|i| four.iter().map(|f| f.0[i]).sum::<f32>() / 4.0);
+                        if let Some(f) = finer.next_if(|f| (f.0, f.1) == (x, y as i32)) {
+                            let (all, others) = rest.split_at(looks(f.2).len());
+                            rest = others;
+                            c = [0, 1, 2, 3].map(|i| all.iter().map(|f| f.0[i]).sum::<f32>() / all.len() as f32);
                         }
                         let i = (y * w + x) * 4;
                         for (to, from) in [2, 1, 0, 3].into_iter().enumerate() {
@@ -483,11 +588,12 @@ pub fn render_as(s: &Scene, skin: &impl Skin, wide: bool) -> Picture {
     Picture { x: x0, y: y0, w, h, dots }
 }
 
-/// One line of sight, from this depth on: premultiplied red, green, blue, alpha, and the depth where it ends.
-fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, from: f32) -> ([f32; 4], f32) {
+/// One line of sight, from this depth on: premultiplied red, green, blue, alpha, and the depth where it ends. `dark` is what takes light away there: `bones` and more.
+#[allow(clippy::too_many_arguments)]
+fn look(bones: &[Bone], dark: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, from: f32) -> ([f32; 4], f32) {
     let (mut top, mut low) = (f32::MIN, f32::MAX);
     for b in bones {
-        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, b.ra.max(b.rb) + s.fur + s.bristle * (s.stands)(b.part).max(0.0) + 0.5);
+        let (a, c, r) = (b.a.2, b.a.2 + b.along.2, (if b.block.is_some() { b.half.2 } else { b.ra.max(b.rb) }) + s.fur + s.bristle * (s.stands)(b.part).max(0.0) + 0.5);
         top = top.max(a.max(c) + r);
         low = low.min(a.min(c) - r);
     }
@@ -501,7 +607,8 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
         let d = felt(bones, p, |b, far| {
             let stands = (s.stands)(b.part);
             if stands == 0.0 {
-                flat = flat.min(far);
+                // Cloth holds it down, and a little around it as well.
+                flat = flat.min(if b.limb < CLOTH { far } else { far - 3.0 });
             } else if stands < 0.0 {
                 beside = beside.min(far);
             } else if far < up {
@@ -587,14 +694,31 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
     // Neighbouring parts share the colour where they meet. The tip of a hair is far from its skin, and still not a part of the ear beside it.
     let hair = if bristles { hairy(p) } else { (0.0, 0.0, 0.0, 0.0, 0.0) };
     let far = |b: &Bone| b.far(p) - if (s.stands)(b.part) > 0.0 { hair.3 } else { 0.0 };
-    let nearest = bones.iter().map(far).fold(f32::MAX, f32::min);
-    let (mut c, mut all) = ([0.0; 3], 0.0);
-    for b in bones {
-        let w = 1.0 - (far(b) - nearest) / 1.6;
+    // But what is loose keeps its colour to itself, and has none where it is below the skin.
+    let (body, loose) = bones.split_at(bones.partition_point(|b| b.limb < LOOSE));
+    let on_loose = !loose.is_empty() && field(loose, p) < field(body, p);
+    let bones_here = if on_loose { loose } else { body };
+    // Where bones of a thing have melted together, its surface is higher than any of them: a button on it is no nearer than they are.
+    let mut fars: Vec<f32> = bones_here.iter().map(far).collect();
+    if on_loose {
+        let mut i = 0;
+        for own in bones_here.chunk_by(|a, b| a.limb == b.limb) {
+            let of = &mut fars[i..i + own.len()];
+            let least = of.iter().copied().fold(f32::MAX, f32::min);
+            let high = least - own.iter().zip(&*of).fold(1e3, |d, (b, far)| melt(d, *far, b.soft));
+            of.iter_mut().for_each(|d| *d -= high);
+            i += own.len();
+        }
+    }
+    let nearest = fars.iter().copied().fold(f32::MAX, f32::min);
+    let (mut c, mut all, mut glow) = ([0.0; 3], 0.0, 0.0);
+    for (b, far) in bones_here.iter().zip(&fars) {
+        let w = 1.0 - (far - nearest) / seam(b.limb);
         if w > 0.22 {
             let own = skin.colour(b, p);
             (0..3).for_each(|i| c[i] += own[i] * w * w);
             all += w * w;
+            glow += if b.limb < CLOTH { GLINT * w * w } else { 0.0 };
         }
     }
     let c = c.map(|v| v / all.max(1e-4));
@@ -607,8 +731,8 @@ fn look(bones: &[Bone], s: &Scene, skin: &impl Skin, x: f32, y: f32, fine: f32, 
     } else {
         c
     };
-    let (c, glow) = skin.face(p, c);
-    let open = (field(bones, p + n * 5.0) / 5.0).clamp(0.0, 1.0);
+    let (c, glow) = if on_loose { (c, glow / all.max(1e-4)) } else { skin.face(p, c) };
+    let open = (field(dark, p + n * 5.0) / 5.0).clamp(0.0, 1.0);
     (light(c, glow, n, open, alpha), at)
 }
 /// A big soft lamp up on the left, and less light where parts meet.

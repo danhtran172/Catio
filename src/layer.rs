@@ -62,7 +62,11 @@ impl Layer {
             } else {
                 let _ = DeleteObject(self.bitmap.into());
             }
-            (self.bitmap, self.size) = (new, (w, h));
+            self.bitmap = new;
+            // Once for every size: it stays like that from picture to picture.
+            self.size = (0, 0);
+            self.rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
+            self.size = (w, h);
         }
         Ok(())
     }
@@ -74,11 +78,14 @@ impl Layer {
         };
         self.fit(w, h)?;
         unsafe {
-            self.rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
             self.rt.BeginDraw();
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             draw(&Pen::new(&self.studio, &self.rt, 1.0));
-            self.rt.EndDraw(None, None)?;
+            if let Err(e) = self.rt.EndDraw(None, None) {
+                // From the beginning, the next time.
+                self.size = (0, 0);
+                return Err(e);
+            }
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (self.solid.clamp(0.0, 1.0) * 255.0) as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
             UpdateLayeredWindow(self.hwnd, None, Some(&at), Some(&size), Some(self.dc), Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA)?;
             if !self.shown {
@@ -108,6 +115,12 @@ impl Layer {
     pub fn raise(&self) {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+    /// Right behind this window.
+    pub fn behind(&self, front: HWND) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(front), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
 }

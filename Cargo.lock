@@ -3,6 +3,15 @@
 version = 4
 
 [[package]]
+name = "catio"
+version = "0.2.0"
+dependencies = [
+ "windows",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -31,15 +40,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "purrch"
-version = "0.1.0"
-dependencies = [
- "windows",
- "windows-numerics",
- "winresource",
 ]
 
 [[package]]

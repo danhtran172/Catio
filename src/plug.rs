@@ -6,7 +6,7 @@ fn smooth_home() -> Option<PathBuf> {
     std::env::var_os("SMOOTH_HOME").map(PathBuf::from).or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Smooth")))
 }
 fn file() -> Option<PathBuf> {
-    smooth_home().map(|h| h.join("addons").join("purrch.toml"))
+    smooth_home().map(|h| h.join("addons").join("catio.toml"))
 }
 /// Whether Smooth has ever run here.
 pub fn possible() -> bool {
@@ -15,7 +15,7 @@ pub fn possible() -> bool {
 
 fn text(exe: &Path) -> String {
     // A literal string of TOML: backslashes stay what they are.
-    format!("name = \"Purrch\"\nabout = \"A little cat that lives on the bar\"\nprogram = '{}'\nstart = [\"--plugin\"]\nstop = [\"--quit\"]\nsettings = [\"--settings\"]\n", exe.display())
+    format!("name = \"Catio\"\nabout = \"A little cat that lives on the bar\"\nprogram = '{}'\nstart = [\"--plugin\"]\nstop = [\"--quit\"]\nsettings = [\"--settings\"]\n", exe.display())
 }
 pub fn plug(on: bool) -> std::io::Result<()> {
     let f = file().ok_or(std::io::ErrorKind::NotFound)?;
@@ -32,7 +32,7 @@ pub fn plug(on: bool) -> std::io::Result<()> {
 mod tests {
     #[test]
     fn a_path_is_written_as_it_is() {
-        let t = super::text(std::path::Path::new(r"D:\Apps\[Only]\purrch.exe"));
-        assert!(t.contains(r"program = 'D:\Apps\[Only]\purrch.exe'"));
+        let t = super::text(std::path::Path::new(r"D:\Apps\[Only]\catio.exe"));
+        assert!(t.contains(r"program = 'D:\Apps\[Only]\catio.exe'"));
     }
 }

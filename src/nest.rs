@@ -1,27 +1,27 @@
 //! The cushion in the cat's own corner. It is there while the cat is near, on whatever the corner has: an island of Smooth,
 //! the taskbar of Windows, or the floor. Where Smooth has no island, one comes up below it.
+//! Its picture is made by `art/bed.py`, seen by the same eye as the cat, and dyed as you like it: `decor::bed`.
+use crate::decor;
 use crate::layer::Layer;
 use crate::life::{self, Habits};
-use crate::pen::{bx, ink, Ink, Studio};
-use crate::sheet;
+use crate::pen::{bx, ink, Box2, Ink, Pen, Studio};
 use crate::sys;
 use crate::world::{under, Island, Nest, World};
 use std::rc::Rc;
 use windows::core::*;
 
-const CUSHION: &[u8] = include_bytes!("../res/bed.png");
-/// In units of the cat: half as wide as the cushion, its height, and the row of its picture where it is widest.
+/// In units of the cat: half as wide as the cushion.
 const HALF: f32 = 46.0;
-const HIGH: f32 = 32.4;
-const MIDDLE: f32 = 10.0;
-/// The edge of the bar sags below it: half as wide as the hollow, how deep that is, and where all of it ends.
-const HOLLOW: f32 = 44.0;
-const DEEP: f32 = 13.0;
+/// How large its picture is, and how much of that is above the paws of a cat in the middle of it.
+const WIDE: f32 = 100.0;
+const HIGH: f32 = 42.0;
+const UP: f32 = 25.0;
+/// How far it reaches down from the paws.
+const LOW: f32 = 12.0;
+/// Half as wide as the room it needs.
 const ENDS: f32 = 48.0;
-/// The far side of the cushion looks over the edge, but only a little. The near side goes down into the bar.
-const FAR_SIDE: f32 = 0.5;
-/// How far below its middle the paws are.
-const PAWS: f32 = 4.0;
+/// How far above the edge of the bar the paws are. Only the rest of `LOW` hides something of the bar, and that is not much.
+const RISE: f32 = 7.0;
 /// In units of the interface: what Smooth keeps free around its islands.
 const MARGIN: f32 = 8.0;
 /// The cat is near, and it is gone.
@@ -50,7 +50,7 @@ fn pill(w: &World, h: &Habits, had: bool) -> Option<Island> {
     Some(Island { flat: (x0 + 12.0 * k, x1 - 12.0 * k), ..Island::new(x0, x1, top) })
 }
 /// Where its lower side is. All islands have the same middle.
-fn foot(w: &World, top: f32) -> f32 {
+pub fn foot(w: &World, top: f32) -> f32 {
     let highest = w.islands.iter().filter(|i| w.floor - i.top < 110.0 * w.k).map(|i| i.top).fold(top, f32::min);
     highest + w.floor - MARGIN * w.k - top
 }
@@ -65,19 +65,19 @@ pub fn plan(w: &World, h: &Habits, had: bool) -> Option<Nest> {
     let (x, ends) = match own {
         Some(p) => ((p.x0 + p.x1) / 2.0, ENDS * h.s),
         None => {
-            // Where the cat would sit, but far enough from the round end for the whole hollow.
+            // Where the cat would sit, but far enough from the round end for the whole cushion.
             let x = life::home(&World { nest: None, den: None, ..w.clone() }, h);
             let g = w.grounds();
             let flat = g[under(&g, x)].flat;
             let (a, b) = (flat.0.max(w.left), flat.1.min(w.right));
-            let ends = (ENDS * h.s).min((b - a) / 2.0 - 4.0 * w.k).max((HOLLOW + 3.0) * h.s);
+            let ends = (ENDS * h.s).min((b - a) / 2.0 - 4.0 * w.k).max((HALF + 1.0) * h.s);
             let far = ends + 6.0 * w.k;
             (if b - a > 2.0 * far { x.clamp(a + far, b - far) } else { (a + b) / 2.0 }, ends)
         }
     };
-    // At the end of the screen there is nothing to sink into, so it lies on top.
-    let flat = own.is_none() && w.islands.is_empty() && w.floor >= w.bottom;
-    let lift = if flat { DEEP - PAWS } else { -PAWS };
+    // At the end of the screen there is nothing below the edge, so all of it is above.
+    let last = own.is_none() && w.islands.is_empty() && w.floor >= w.bottom;
+    let lift = if last { LOW } else { RISE };
     Some(Nest { x, half: HALF * h.s, lift: lift * h.s, ends, own, up: false, sink: 0.0 })
 }
 
@@ -132,35 +132,62 @@ fn skin(w: &World, n: &Nest) -> Option<Skin> {
     Some(Skin(rim, above, below))
 }
 
-/// How far the edge of the bar sags at `x`, as a part of all of it. It leaves the straight edge without a corner.
-fn sag(x: f32) -> f32 {
-    (1.0 - (x / HOLLOW).powi(2)).max(0.0).powf(1.5)
+/// Where everything is, in dots.
+struct Laid {
+    /// Its corner on the screen, and how large all of it is.
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    /// The island below it, if it has one of its own.
+    own: Option<Box2>,
+    /// The middle of the cushion, where the paws are; the size of its picture; and dots to one unit.
+    mid: (f32, f32),
+    art: (u32, u32),
+    size: f32,
 }
-/// The cushion in its hollow: nothing of it below the edge that sags, and the closer to that, the more it turns into the bar.
-/// `mid` is the row of the result where it is widest, `deep` the depth of the hollow in dots.
-fn sunk(w: usize, h: usize, dots: &[u8], rows: usize, mid: f32, deep: f32, around: u32) -> Vec<u8> {
-    let around = [around & 255, around >> 8 & 255, around >> 16 & 255].map(|v| v as f32);
-    // One unit in dots.
-    let size = w as f32 / (HALF * 2.0);
-    let mut out = vec![0; w * rows * 4];
-    for (i, d) in out.chunks_mut(4).enumerate() {
-        let (col, y) = (i % w, (i / w) as f32 + 0.5 - mid);
-        let x = (col as f32 + 0.5 - w as f32 / 2.0) / size;
-        // The picture shows it from further above than it is seen here.
-        let from = MIDDLE * size + y / if y < 0.0 { FAR_SIDE } else { 1.25 } - 0.5;
-        let part = from - from.floor();
-        let of = |row: f32, c: usize| if row < 0.0 || row as usize >= h { 0.0 } else { dots[(row as usize * w + col) * 4 + c] as f32 };
-        let dot = [0, 1, 2, 3].map(|c| of(from.floor(), c) * (1.0 - part) + of(from.floor() + 1.0, c) * part);
-        let left = sag(x) * deep - y;
-        let seen = if y > 0.0 { (left + 0.5).clamp(0.0, 1.0) } else { 1.0 };
-        let near = (1.0 - left / (deep * 0.8).max(0.1)).clamp(0.0, 1.0) * ((y / size + 3.0) / 6.0).clamp(0.0, 1.0);
-        let mix = 0.05 + 0.80 * near.powf(1.6);
-        for c in 0..3 {
-            d[c] = ((dot[c] * (1.0 - mix) + around[c] * dot[3] / 255.0 * mix) * seen) as u8;
+impl Laid {
+    /// `under` is the edge of what it lies on, `foot` where that ends, and `up` how much of it is there.
+    fn new(n: &Nest, under: f32, foot: f32, up: f32, k: f32) -> Laid {
+        let s = n.half / HALF;
+        // An island comes up with the cushion in it. Without one, the cushion grows where it lies.
+        let (size, slide) = if n.own.is_some() { (s, (1.0 - up) * (foot - under + n.lift + UP * s + MARGIN * k)) } else { (s * up.max(0.05), 0.0) };
+        // On its own island all of it gives way, elsewhere only the cushion: as much as the ground in `World::grounds`.
+        let (all, only) = if n.own.is_some() { (n.sink, 0.0) } else { (0.0, n.sink.clamp(-1.0, 0.15 * n.half)) };
+        let rim = 8.0 * k;
+        let half = n.own.map_or(n.ends * 1.2, |p| (p.x1 - p.x0) / 2.0);
+        // While it grows it may be a little too large.
+        let (wide, head) = (2.0 * (half + rim), (UP * s * 1.3 + n.lift + rim).round());
+        let paws = head - n.lift + only;
+        Laid {
+            x: (n.x - wide / 2.0).round() as i32,
+            y: (under - head + slide + all).round() as i32,
+            w: wide as i32 + 1,
+            h: (head + (foot - under).max(LOW * 1.3 * s - n.lift + only.max(0.0)) + rim) as i32 + 1,
+            own: n.own.map(|_| bx(rim, head, wide - 2.0 * rim, foot - under)),
+            mid: (wide / 2.0, paws),
+            art: ((WIDE * size).round().max(1.0) as u32, (HIGH * size).round().max(1.0) as u32),
+            size,
         }
-        d[3] = (dot[3] * seen) as u8;
     }
-    out
+    /// `x`, `y`: where its corner goes. `art` is the cushion in the size it wants.
+    fn paint(&self, pen: &Pen, x: f32, y: f32, skin: Skin, art: &[u8], k: f32) {
+        if let Some(r) = self.own {
+            let r = bx(x + r.x, y + r.y, r.w, r.h);
+            for i in 0..5 {
+                let g = (5 - i) as f32 * 1.4 * k;
+                pen.round_box(bx(r.x - g, r.y - g + 2.0 * k, r.w + 2.0 * g, r.h + 2.0 * g), r.h / 2.0 + g, Ink(0x000000, 0.03));
+            }
+            let whole = r.h / 2.0;
+            pen.shade(r, whole, ink(skin.1), ink(skin.2));
+            pen.round_edge(bx(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0), whole - 0.5, 1.0, Ink(skin.0, 0.9));
+        }
+        let (mx, my) = (x + self.mid.0, y + self.mid.1);
+        // What it lies on is darker around its foot.
+        pen.haze(mx, my + 5.0 * self.size, 50.0 * self.size, 11.0 * self.size, Ink(0x000000, 0.42));
+        let (w, h) = self.art;
+        pen.dots((mx - w as f32 / 2.0).round() as i32, (my - UP * self.size).round() as i32, w as usize, h as usize, art);
+    }
 }
 
 /// From 0 to 1, a little too far and back.
@@ -191,21 +218,21 @@ pub struct Bed {
     shown: Option<(Nest, f32)>,
     /// The cushion in the size it had last.
     art: (u32, u32, Vec<u8>),
+    pub dye: u32,
 }
 impl Bed {
     pub fn new(studio: &Rc<Studio>, class: PCWSTR) -> Result<Bed> {
         let mut layer = Layer::new(studio, class, w!("Bed"))?;
         layer.let_through(true);
-        Ok(Bed { layer, near: false, left: 0.0, grown: 0.0, sink: 0.0, speed: 0.0, skin: DARK, stale: 0.0, at: None, shown: None, art: (0, 0, vec![]) })
+        Ok(Bed { layer, near: false, left: 0.0, grown: 0.0, sink: 0.0, speed: 0.0, skin: DARK, stale: 0.0, at: None, shown: None, art: (0, 0, vec![]), dye: 0 })
     }
     /// Before the cat turns up there.
     pub fn expect(&mut self) {
         self.near = true;
     }
+    /// Also while it cannot be seen: it comes up where it was left, and that must not be behind the bar.
     pub fn raise(&self) {
-        if self.at.is_some() {
-            self.layer.raise();
-        }
+        self.layer.raise();
     }
     pub fn hide(&mut self) {
         self.layer.hide();
@@ -227,6 +254,13 @@ impl Bed {
             self.speed += hard * 130.0 * w.k;
         }
         on && n.own.is_some()
+    }
+    /// The colour of its cloth.
+    pub fn dyed(&mut self, dye: u32) {
+        if self.dye != dye {
+            // What was painted is no longer right.
+            (self.dye, self.art, self.at) = (dye, (0, 0, vec![]), None);
+        }
     }
     /// Find the place on this screen.
     pub fn look(&mut self, w: &mut World, h: &Habits, wanted: bool) {
@@ -301,47 +335,21 @@ impl Bed {
         }
     }
     fn paint(&mut self, n: &Nest, under: f32, foot: f32, up: f32, k: f32) -> Result<()> {
-        let s = n.half / HALF;
-        // An island comes up with the cushion in it. Without one, the bar sags where it lies.
-        let (size, slide) = if n.own.is_some() { (s, (1.0 - up) * (foot - under + HIGH * s + MARGIN * k)) } else { (s * up.max(0.05), 0.0) };
-        // On its own island all of it goes down, elsewhere only the hollow gets deeper.
-        let (all, only) = if n.own.is_some() { (n.sink, 0.0) } else { (0.0, n.sink.clamp(-s, 7.0 * s)) };
-        let (w, h) = ((HALF * 2.0 * size).round().max(1.0) as u32, (HIGH * size).round().max(1.0) as u32);
-        if (self.art.0, self.art.1) != (w, h) {
-            self.art = (w, h, sheet::picture(CUSHION, w, h)?);
+        let l = Laid::new(n, under, foot, up, k);
+        if (self.art.0, self.art.1) != l.art {
+            self.art = (l.art.0, l.art.1, decor::bed(l.art.0, l.art.1, self.dye)?);
         }
-        let rim = 8.0 * k;
-        let half = n.own.map_or(n.ends * 1.2, |p| (p.x1 - p.x0) / 2.0);
-        let (wide, head) = (2.0 * (half + rim), (HIGH * s + rim).round());
-        let (x, y) = ((n.x - wide / 2.0).round(), (under - head + slide + all).round());
-        let skin = self.skin;
-        let deep = DEEP * size + only;
-        // Where it is widest: at the edge, or above it if it cannot sink.
-        let middle = head - ((n.lift + PAWS * s) * size / s).round();
-        let above = (MIDDLE * FAR_SIDE * size + 2.0).ceil();
-        let rows = (above + deep + 2.0).ceil() as usize;
-        let dots = sunk(w as usize, h as usize, &self.art.2, rows, above, deep, skin.1);
-        let own = n.own.is_some();
-        self.layer.show(x as i32, y as i32, wide as i32 + 1, (head + (foot - under).max(deep) + rim) as i32 + 1, |pen| {
-            if own {
-                let r = bx(rim, head, wide - 2.0 * rim, foot - under);
-                for i in 0..5 {
-                    let g = (5 - i) as f32 * 1.4 * k;
-                    pen.round_box(bx(r.x - g, r.y - g + 2.0 * k, r.w + 2.0 * g, r.h + 2.0 * g), r.h / 2.0 + g, Ink(0x000000, 0.03));
-                }
-                let whole = r.h / 2.0;
-                pen.shade(r, whole, ink(skin.1), ink(skin.2));
-                pen.round_edge(bx(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0), whole - 0.5, 1.0, Ink(skin.0, 0.9));
-            }
-            pen.dots(((wide - w as f32) / 2.0).round() as i32, (middle - above) as i32, w as usize, rows, &dots);
-        })
+        let (skin, art) = (self.skin, &self.art.2);
+        self.layer.show(l.x, l.y, l.w, l.h, |pen| l.paint(pen, 0.0, 0.0, skin, art, k))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decor::CUSHION;
     use crate::life::Mood;
+    use crate::sheet;
     use crate::world::sample;
 
     const H: Habits = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: false, kind: 1, guests: false, hides: true };
@@ -362,6 +370,20 @@ mod tests {
         // Like the others: the highest one goes from 1022 to 1070, so this one ends at 1060.
         assert_eq!(foot(&w, 1032.0), 1060.0);
     }
+    /// The bar comes to the front while the cat is far away. When the cushion is there again, it must not lie behind the bar.
+    #[test]
+    fn it_does_not_come_up_behind_the_bar() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_HWNDPREV};
+        let studio = Rc::new(Studio::new().unwrap());
+        // Nobody sees these: they are never shown.
+        let bed = Bed::new(&studio, w!("Static")).unwrap();
+        let bar = Layer::new(&studio, w!("Static"), w!("Bar")).unwrap();
+        let above = || std::iter::successors(Some(bar.hwnd), |h| unsafe { GetWindow(*h, GW_HWNDPREV) }.ok()).any(|h| h == bed.layer.hwnd);
+        bar.raise();
+        assert!(!above());
+        bed.raise();
+        assert!(above());
+    }
     #[test]
     fn a_taken_corner_keeps_its_island() {
         let mut w = sample();
@@ -373,7 +395,7 @@ mod tests {
         // On a short one it is in the middle.
         let short = World { islands: vec![Island { flat: (1828.0, 1884.0), ..Island::new(1814.0, 1898.0, 1032.0) }], ..sample() };
         let m = plan(&short, &H, false).unwrap();
-        assert!(m.x == 1856.0 && m.x + m.ends <= 1884.0 && m.ends > HOLLOW * H.s, "{m:?}");
+        assert!(m.x == 1856.0 && m.x + m.ends <= 1884.0 && m.ends > HALF * H.s, "{m:?}");
         // One that comes close takes the place, but does not chase it away at the first touch.
         let near = |x1: f32| World { islands: vec![Island::new(1200.0, x1, 1032.0)], ..sample() };
         let x0 = plan(&sample(), &H, false).unwrap().own.unwrap().x0;
@@ -381,26 +403,88 @@ mod tests {
         assert!(!at(x0 - 10.0, false) && at(x0 - 10.0, true) && !at(x0, true) && at(x0 - 40.0, false));
     }
     #[test]
-    fn the_cushion_lies_in_it() {
-        // White all over, in a hollow of 13 below row 10.
-        let (w, h) = (92, 33);
-        let d = sunk(w, h, &vec![255; w * h * 4], 26, 10.0, 13.0, 0);
-        let at = |x: usize, y: usize| d[(y * w + x) * 4 + 3];
-        // Little of it is above the edge, nothing below the hollow, which gets flat towards its ends.
-        assert!(at(46, 3) == 0 && at(46, 7) == 255 && at(46, 21) == 255 && at(46, 24) == 0);
-        assert!(at(10, 14) == 0 && at(84, 14) == 0 && at(30, 14) == 255);
-        // Down there it is nearly the bar.
-        let light = |y: usize| d[(y * w + 46) * 4];
-        assert!(light(8) > 200 && light(8) > light(16) && light(16) > light(21) && light(21) < 90);
+    fn the_cushion_lies_where_the_paws_are() {
+        let (w, h) = sheet::size(CUSHION).unwrap();
+        // Two layers side by side.
+        let w = w / 2;
+        assert!((w as f32 / h as f32 - WIDE / HIGH).abs() < 0.01, "{w} {h}");
+        // On an island of its own, in a bar, and at the end of the screen; at rest, coming up and giving way.
+        let bar = World { islands: vec![], floor: 1020.0, ..sample() };
+        for (w, foot_at) in [(sample(), None), (bar, Some(1080.0)), (World { islands: vec![], ..sample() }, Some(1080.0))] {
+            for s in [0.3, 0.5, 0.9, 1.6] {
+                let n = plan(&w, &Habits { s, ..H }, false).unwrap();
+                let under = n.own.map_or(w.floor, |p| p.top);
+                let low = foot_at.unwrap_or_else(|| foot(&w, under));
+                for (up, sink) in [(1.0, 0.0), (1.2, 0.0), (0.4, 0.0), (1.0, 6.0), (1.0, -3.0)] {
+                    let l = Laid::new(&Nest { sink, up: true, ..n }, under, low, up, w.k);
+                    let (left, top) = (l.mid.0 - l.art.0 as f32 / 2.0, l.mid.1 - UP * l.size);
+                    // Nothing of what can be seen of it is cut off.
+                    assert!(left + 3.0 * l.size >= 0.0 && top >= 0.0 && l.mid.1 + LOW * l.size <= l.h as f32, "{s} {up} {sink}");
+                    if up == 1.0 {
+                        let give = if n.own.is_some() { sink } else { sink.clamp(-1.0, 0.15 * n.half) };
+                        assert!((l.y as f32 + l.mid.1 - (under - n.lift + give)).abs() <= 1.0, "{s} {sink}");
+                    }
+                }
+                // At the end of the screen it is not cut off either, and a bar stays free but for its edge.
+                let over = LOW * s - n.lift;
+                assert!(if low > under { over > 0.0 && over < 0.15 * HALF * s } else { over.abs() < 0.01 }, "{s}: {over}");
+            }
+        }
+    }
+    /// To look at while working on it: `CATIO_DRAW=folder cargo test draws_the_cushion -- --ignored`.
+    #[test]
+    #[ignore]
+    fn draws_the_cushion() {
+        use crate::cat::{self, Look};
+        use crate::pose::{pose, Act};
+        let dir = std::env::var("CATIO_DRAW").unwrap();
+        for (name, k, s) in [("small", 1.25, 0.9), ("large", 4.0, 2.88)] {
+            let (w, h) = (150.0 * k, 130.0 * k);
+            sheet::png(&format!("{dir}/bed-{name}.png"), (w * 6.0) as u32, (h * 3.0) as u32, 1.0, Some(0x9fb8c4), |pen| {
+                for row in 0..3 {
+                    for (i, act) in [None, Some(Act::Sit), Some(Act::Sleep), Some(Act::Loaf), Some(Act::Stand), Some(Act::Flop)].into_iter().enumerate() {
+                        let (x, y) = (w * (i as f32 + 0.5), h * row as f32 + 78.0 * k);
+                        let (own, lift, foot) = match row {
+                            0 => (Some(Island::new(x - 65.0 * k, x + 65.0 * k, y)), RISE, y + 48.0 * k),
+                            1 => (None, RISE, y + 52.0 * k),
+                            _ => (None, LOW, y),
+                        };
+                        let skin = if i % 2 == 0 { DARK } else { LIGHT };
+                        if row == 1 {
+                            pen.round_box(bx(x - w / 2.0, y, w, 52.0 * k), 0.0, ink(skin.1));
+                        }
+                        let n = Nest { x, half: HALF * s, lift: lift * s, ends: ENDS * s, own, up: true, sink: 0.0 };
+                        let l = Laid::new(&n, y, foot, 1.0, k);
+                        l.paint(pen, l.x as f32, l.y as f32, skin, &decor::bed(l.art.0, l.art.1, crate::dress::DYES[i].0).unwrap(), k);
+                        if let Some(act) = act {
+                            let look = Look {
+                                breed: crate::breed::of((0, 1)),
+                                pose: pose(act, 0.4, 0.1),
+                                t: 0.4,
+                                face: 1.0,
+                                spin: 0.0,
+                                shadow: 1.0,
+                                behind: false,
+                                shape: 1.2,
+                                mop: 0.0,
+                                wear: crate::dress::BARE,
+                                keep: false,
+                            };
+                            pen.at(x, y - n.lift, s, |pen| cat::paint(pen, &look));
+                        }
+                    }
+                }
+            })
+            .unwrap();
+        }
     }
     #[test]
     fn every_taskbar_has_one() {
         let w = World { islands: vec![], floor: 1020.0, ..sample() };
         let n = plan(&w, &H, false).unwrap();
         assert!(n.own.is_none() && n.x + n.ends < w.right && n.x > w.right - 60.0);
-        assert!(n.lift < 0.0);
         // At the end of the screen it is not cut off.
-        assert!(plan(&World { islands: vec![], ..sample() }, &H, false).unwrap().lift > 0.0);
+        assert!(plan(&World { islands: vec![], ..sample() }, &H, false).unwrap().lift > n.lift);
         // Not under a bar at the top.
         assert_eq!(plan(&World { islands: vec![], floor: 60.0, base: 60.0, ..sample() }, &H, false), None);
     }

@@ -2,9 +2,12 @@
 //!
 //! No network and no model from elsewhere. It learns the way a cat does: whatever it did right before something nice happened it does
 //! more often from then on, and what ended badly less often. All of it is a handful of numbers in a file that you can read.
+use crate::bond::Bond;
+use crate::clock::{DROWSY, SLEEPS, TIRES};
 use crate::life::Dice;
-use crate::pose::Act;
+use crate::pose::{Act, Pose};
 use crate::skits::{on_all_fours, Step};
+use crate::whims::{rhythm, Whims};
 use std::collections::VecDeque;
 
 const HOUR: f32 = 3600.0;
@@ -25,12 +28,17 @@ pub struct Nature {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mind {
     pub nature: Nature,
+    /// How far it is from grown up: see `diary::youth`. That is written down there.
+    pub young: f32,
+    /// On how many days it was here with you, and the last of them. See `sys::today`.
+    pub days: u32,
+    pub day: u32,
     /// What it needs, from 0, not at all, to 1.
     pub sleepy: f32,
     pub restless: f32,
     pub lonely: f32,
-    /// What it thinks of you, from -1 to 1.
-    pub trust: f32,
+    /// What it thinks of you.
+    pub bond: Bond,
     /// What has paid off, from -1 to 1, one for each of `Act::ALL`.
     taste: Vec<f32>,
     /// How often you have time for it, for every hour of the day, from 0 to 1.
@@ -40,12 +48,29 @@ pub struct Mind {
     /// What it did of its own accord, and how long ago.
     lately: VecDeque<(Act, f32)>,
     savour: f32,
+    /// What it is tired of, and what it has got used to.
+    pub whims: Whims,
 }
 
 impl Default for Mind {
     /// Nothing special about it, and nothing learned yet.
     fn default() -> Mind {
-        Mind { nature: Nature::default(), sleepy: 0.5, restless: 0.5, lonely: 0.3, trust: 0.0, taste: vec![0.0; Act::ALL.len()], hours: [0.0; 24], hour: 0, lately: VecDeque::new(), savour: 0.0 }
+        Mind {
+            nature: Nature::default(),
+            young: 0.0,
+            days: 0,
+            day: 0,
+            sleepy: 0.2,
+            restless: 0.5,
+            lonely: 0.3,
+            bond: Bond::default(),
+            taste: vec![0.0; Act::ALL.len()],
+            hours: [0.0; 24],
+            hour: 0,
+            lately: VecDeque::new(),
+            savour: 0.0,
+            whims: Whims::default(),
+        }
     }
 }
 
@@ -73,38 +98,58 @@ impl Mind {
         Mind { nature: Nature { lazy: trait_(), playful: trait_(), fond: trait_(), nosy: trait_() }, ..Mind::default() }
     }
 
+    /// What it is like right now. Whatever a kitten was born with, it wants to play, to be with you, and to see everything.
+    pub fn own(&self) -> Nature {
+        let (n, k) = (self.nature, 0.6 * self.young);
+        let more = |v: f32, to: f32| v + (to - v).max(0.0) * k;
+        Nature { lazy: n.lazy, playful: more(n.playful, 1.0), fond: more(n.fond, 0.8), nosy: more(n.nosy, 0.9) }
+    }
+
     // Time goes by.
 
     /// `wild`: it runs and leaps about. `here`: you are at the computer.
     pub fn live(&mut self, dt: f32, awake: bool, wild: bool, here: bool, night: bool) {
-        let n = self.nature;
+        let n = self.own();
         self.savour -= dt;
         self.lately.iter_mut().for_each(|l| l.1 += dt);
         self.lately.retain(|l| l.1 < RECALL);
-        let tired = if !awake { -1.0 / 240.0 } else { (1.0 + n.lazy * 0.5) * if night { 1.8 } else { 1.0 } / (0.75 * HOUR) + if wild { 1.0 / 400.0 } else { 0.0 } };
+        let lively = rhythm(self.hour);
+        // Around noon and at night it is soon tired and sleeps for long, and in the morning and in the evening it is the other way round.
+        let tired = if awake {
+            (1.0 + n.lazy * 0.35 + self.young * 0.4) * if night { 1.4 } else { 1.0 } * (1.0 - 0.3 * lively) / TIRES + if wild { 1.0 / 900.0 } else { 0.0 }
+        } else {
+            -(1.0 - n.lazy * 0.15) * if night { 0.75 } else { 1.0 } * (1.0 + 0.3 * lively) / SLEEPS
+        };
         self.sleepy = near(self.sleepy + dt * tired);
-        self.restless = near(self.restless + dt * if wild { -1.0 / 30.0 } else { (1.0 + n.playful * 0.5) / 900.0 });
+        self.restless = near(self.restless + dt * if wild { -1.0 / 30.0 } else { (1.0 + n.playful * 0.5) * (1.0 + 0.5 * lively) / 900.0 });
         // At the hours at which you usually have time it waits for you.
-        let miss = (1.0 + n.fond * 0.5) * (0.6 + self.hours[self.hour % 24] * 1.6) / if here { 1800.0 } else { 2.0 * HOUR };
+        let miss = (1.0 + n.fond * 0.5) * (0.6 + self.hours[self.hour % 24] * 1.6) / if here { 1800.0 } else { 2.0 * HOUR } * if awake { 1.0 } else { 0.4 };
         self.lonely = near(self.lonely + dt * miss);
-        // It does not bear a grudge for ever.
-        if self.trust < 0.0 {
-            self.trust = (self.trust + dt / (8.0 * HOUR)).min(0.0);
+    }
+    /// Awake, but not for long any more.
+    pub fn drowsy(&self) -> bool {
+        self.sleepy >= DROWSY
+    }
+    /// Its lids get heavy. They close by and by, and then it pulls itself together, and its ears hang a little.
+    pub fn droop(&self, p: &mut Pose, clock: f32) {
+        let d = ((self.sleepy - DROWSY) / (1.0 - DROWSY)).clamp(0.0, 1.0);
+        if d <= 0.0 || p.eye < 0.2 {
+            return;
         }
+        // Down for most of the time, and up again quickly.
+        let wave = (clock / 5.2).fract();
+        let down = (wave / 0.8).min((1.0 - wave) / 0.2);
+        // To be seen from the first minute on, but it does not come at once.
+        let heavy = (d * 8.0).min(1.0);
+        p.eye = p.eye.min(1.0 - heavy * (0.35 + 0.2 * d + (0.25 + 0.15 * d) * down));
+        p.ear_l = p.ear_l.max(0.22 * d);
+        p.ear_r = p.ear_r.max(0.22 * d);
+        p.wag *= 1.0 - 0.6 * d;
     }
-    /// So many seconds have passed while it was not there.
-    pub fn away(&mut self, secs: f32) {
-        let secs = secs.max(0.0);
-        let days = secs / 24.0 / HOUR;
-        self.sleepy = near(self.sleepy - secs / HOUR);
-        self.restless = near(self.restless + secs / (4.0 * HOUR));
-        self.lonely = near(self.lonely + secs / (8.0 * HOUR));
-        // What is not repeated fades, bad things sooner than good ones.
-        self.trust *= if self.trust < 0.0 { 0.5f32 } else { 0.99 }.powf(days);
-        self.taste.iter_mut().for_each(|t| *t *= 0.97f32.powf(days));
-        self.hours.iter_mut().for_each(|h| *h *= 0.93f32.powf(days));
+    /// Fast asleep, for as long as you want it to be. That does it good, too.
+    pub fn rests(&mut self, dt: f32) {
+        self.sleepy = near(self.sleepy - dt / SLEEPS);
     }
-
     // What it learns.
 
     /// It does this, because it wants to.
@@ -127,13 +172,11 @@ impl Mind {
             return;
         }
         self.savour = SAVOUR;
-        nudge(&mut self.trust, much * 0.03);
         nudge(&mut self.hours[self.hour % 24], much * 0.12);
         self.learn(much * 0.22);
     }
-    /// And that was not nice.
+    /// And that was not nice. It learns from it, and is cross for a while, but it thinks no less of you.
     pub fn woe(&mut self, much: f32) {
-        nudge(&mut self.trust, -much * 0.06);
         self.learn(-much * 0.22);
     }
     /// Seen while doing this, and told not to.
@@ -165,9 +208,9 @@ impl Mind {
         };
         (steps.iter().map(of).fold(0.0f32, |m, t| if t.abs() > m.abs() { t } else { m }) * 1.1).exp()
     }
-    /// How gladly it goes to bed.
+    /// How gladly it takes a nap for no reason at all. One that is wide awake does not.
     pub fn bed(&self) -> f32 {
-        (0.3 + 1.4 * self.sleepy) * (1.0 + self.nature.lazy * 0.4)
+        ((self.sleepy - 0.4) / 0.6).max(0.0) * (1.0 + self.nature.lazy * 0.4)
     }
     /// How quickly it gets tired of doing nothing.
     pub fn itchy(&self) -> f32 {
@@ -175,19 +218,19 @@ impl Mind {
     }
     /// How quickly it wants to see something else.
     pub fn roams(&self) -> f32 {
-        (1.0 + self.nature.nosy * 0.35) * (1.25 - 0.5 * self.sleepy)
+        (1.0 + self.own().nosy * 0.35) * (1.25 - 0.5 * self.sleepy)
     }
     /// How keen it is on things that move.
     pub fn keen(&self) -> f32 {
-        (0.5 + self.restless) * (1.0 + self.nature.playful * 0.4)
+        (0.5 + self.restless) * (1.0 + self.own().playful * 0.4)
     }
     /// How long it lets you stroke it.
     pub fn patience(&self) -> f32 {
-        (1.0 + self.trust * 0.5) * (1.0 + self.nature.fond * 0.25)
+        (1.0 + self.bond.trust() * 0.5) * (1.0 + self.own().fond * 0.25)
     }
     /// It would like you to notice it.
     pub fn misses_you(&self) -> bool {
-        self.trust > -0.25 && self.lonely > 0.72 - self.nature.fond * 0.12
+        self.bond.trust() > -0.25 && self.lonely > 0.72 - self.own().fond * 0.12
     }
 
     // What it keeps: one `name = value` a line, as in the settings.
@@ -195,8 +238,17 @@ impl Mind {
     pub fn write(&self, now: u64) -> String {
         let n = self.nature;
         let mut to = format!(
-            "seen = {now}\nlazy = {:.3}\nplayful = {:.3}\nfond = {:.3}\nnosy = {:.3}\nsleepy = {:.3}\nrestless = {:.3}\nlonely = {:.3}\ntrust = {:.4}\n",
-            n.lazy, n.playful, n.fond, n.nosy, self.sleepy, self.restless, self.lonely, self.trust
+            "seen = {now}\ndays = {}\nday = {}\nlazy = {:.3}\nplayful = {:.3}\nfond = {:.3}\nnosy = {:.3}\nsleepy = {:.3}\nrestless = {:.3}\nlonely = {:.3}\nbond = {:.3}\n",
+            self.days,
+            self.day,
+            n.lazy,
+            n.playful,
+            n.fond,
+            n.nosy,
+            self.sleepy,
+            self.restless,
+            self.lonely,
+            self.bond.points()
         );
         for (h, v) in self.hours.iter().enumerate().filter(|h| *h.1 > 0.005) {
             to += &format!("hour {h} = {v:.3}\n");
@@ -204,15 +256,27 @@ impl Mind {
         for (a, v) in Act::ALL.iter().zip(&self.taste).filter(|t| t.1.abs() > 0.005) {
             to += &format!("likes {a:?} = {v:.3}\n");
         }
-        to
+        to + &self.whims.write()
     }
     /// `None` if this was never a mind. A line that makes no sense is passed over.
-    pub fn parse(text: &str, now: u64) -> Option<Mind> {
+    /// However long the program was away, nothing went by for the cat.
+    pub fn parse(text: &str) -> Option<Mind> {
         let mut m = Mind::default();
-        let mut seen = None;
+        let mut seen = false;
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
             if k == "seen" {
-                seen = v.parse::<u64>().ok();
+                seen = v.parse::<u64>().is_ok();
+                continue;
+            }
+            if let Some(n) = match k {
+                "days" => Some(&mut m.days),
+                "day" => Some(&mut m.day),
+                _ => None,
+            } {
+                *n = v.parse().unwrap_or(0);
+                continue;
+            }
+            if m.whims.read(k, v) {
                 continue;
             }
             let Some(v) = v.parse::<f32>().ok().filter(|v| v.is_finite()) else { continue };
@@ -225,7 +289,9 @@ impl Mind {
                 "sleepy" => m.sleepy = near(v),
                 "restless" => m.restless = near(v),
                 "lonely" => m.lonely = near(v),
-                "trust" => m.trust = both,
+                // From before there were points. A file has one or the other.
+                "trust" => m.bond = Bond::from_trust(both),
+                "bond" => m.bond = Bond::of(v),
                 _ => match k.split_once(' ') {
                     Some(("hour", h)) => {
                         if let Some(to) = h.parse::<usize>().ok().and_then(|h| m.hours.get_mut(h)) {
@@ -241,12 +307,16 @@ impl Mind {
                 },
             }
         }
-        // A clock that was set back must not make it forget anything.
-        m.away(now.saturating_sub(seen?) as f32);
-        Some(m)
+        seen.then_some(m)
     }
 
-    /// In words, for `purrch --mind`.
+    /// It is here today. Every day counts once, and a day without it does not.
+    pub fn dawn(&mut self, today: u32) {
+        if today > self.day {
+            (self.day, self.days) = (today, self.days + 1);
+        }
+    }
+    /// In words, for `catio --mind`.
     pub fn tell(&self) -> String {
         let much = |v: f32, less: &'static str, more: &'static str| match v {
             v if v < -0.6 => format!("very {less}"),
@@ -265,7 +335,7 @@ impl Mind {
         hours.truncate(4);
         hours.sort_by_key(|h| h.0);
         format!(
-            "Born:      {}; {}; {}; {}\nNow:       sleepy {:.0}%, restless {:.0}%, misses you {:.0}%\nTrust:     {:+.0}%\nPays off:  {}\nDoes not:  {}\nYour time: {}",
+            "Born:      {}; {}; {}; {}\nNow:       sleepy {:.0}%, restless {:.0}%, misses you {:.0}%\nAffection: {:.0} of 100\nPays off:  {}\nDoes not:  {}\nYour time: {}\n{}",
             much(n.lazy, "lively", "lazy"),
             much(n.playful, "earnest", "playful"),
             much(n.fond, "aloof", "fond of company"),
@@ -273,10 +343,11 @@ impl Mind {
             self.sleepy * 100.0,
             self.restless * 100.0,
             self.lonely * 100.0,
-            self.trust * 100.0,
+            self.bond.points(),
             list(by.iter().filter(|t| t.1 > 0.0).take(6).map(name).collect()),
             list(by.iter().rev().filter(|t| t.1 < 0.0).take(6).map(name).collect()),
             list(hours.iter().map(|h| format!("{}:00", h.0)).collect()),
+            self.whims.tell(n),
         )
     }
 }
@@ -285,6 +356,20 @@ impl Mind {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_kitten_plays_more_and_is_soon_tired() {
+        let (cat, kitten) = (Mind::default(), Mind { young: 1.0, ..Mind::default() });
+        assert_eq!(cat.own(), cat.nature);
+        assert!(kitten.keen() > 1.2 * cat.keen() && kitten.roams() > cat.roams() && kitten.patience() > cat.patience());
+        let after = |mut m: Mind| {
+            (0..200).for_each(|_| m.live(1.0, true, false, true, false));
+            (m.sleepy, m.restless)
+        };
+        assert!(after(kitten.clone()).0 > after(cat.clone()).0 && after(kitten.clone()).1 > after(cat).1);
+        // What it was born with stays, and nobody takes any of that away.
+        let wild = Mind { nature: Nature { playful: 1.0, fond: 1.0, ..Nature::default() }, ..kitten };
+        assert_eq!((wild.own().playful, wild.own().fond), (1.0, 1.0));
+    }
     #[test]
     fn it_does_more_often_what_pays_off() {
         let mut m = Mind::default();
@@ -303,6 +388,17 @@ mod tests {
         assert_eq!(m.fancy(Act::Dance), 1.0);
         // Cheering is waving, for a cat that stays on all fours.
         assert!(m.likes(&[Step::Do(Act::Cheer, 1.0)]) > 1.8);
+    }
+    #[test]
+    fn only_days_together_count() {
+        let mut m = Mind::default();
+        for day in [10, 10, 11, 11, 20, 19, 20] {
+            m.dawn(day);
+        }
+        assert_eq!(m.days, 3);
+        let mut n = Mind::parse(&m.write(5)).unwrap();
+        n.dawn(20);
+        assert_eq!(n.days, 3);
     }
     #[test]
     fn what_was_long_ago_has_nothing_to_do_with_it() {
@@ -332,7 +428,7 @@ mod tests {
                 m.woe(1.0)
             }
         }
-        assert!(m.taste.iter().chain([&m.trust]).all(|t| t.is_finite() && t.abs() <= 1.0));
+        assert!(m.taste.iter().all(|t| t.is_finite() && t.abs() <= 1.0));
         assert!([m.sleepy, m.restless, m.lonely].iter().chain(&m.hours).all(|v| (0.0..=1.0).contains(v)));
         for a in Act::ALL {
             // Nothing is ever given up altogether.
@@ -341,12 +437,15 @@ mod tests {
         assert!(m.patience() > 0.3);
     }
     #[test]
-    fn it_forgives() {
+    fn it_learns_from_a_scolding_but_thinks_no_less_of_you() {
         let mut m = Mind::default();
-        (0..30).for_each(|_| m.woe(1.0));
-        assert!(m.trust < -0.8 && !m.misses_you());
-        (0..9 * 60).for_each(|_| m.live(60.0, true, false, true, false));
-        assert_eq!(m.trust, 0.0);
+        let before = m.bond.clone();
+        for _ in 0..30 {
+            m.did(Act::Wave);
+            m.woe(1.0);
+            m.scold(Act::Nudge);
+        }
+        assert!(m.bond == before && m.fancy(Act::Wave) < 0.6);
     }
     #[test]
     fn it_waits_for_you_at_your_hours() {
@@ -381,26 +480,28 @@ mod tests {
         m.did(Act::Wave);
         m.joy(1.0);
         m.scold(Act::Nudge);
-        let back = Mind::parse(&m.write(1000), 1000).unwrap();
+        let back = Mind::parse(&m.write(1000)).unwrap();
         assert_eq!(back.write(1000), m.write(1000));
         assert!(back.fancy(Act::Wave) > 1.0 && back.fancy(Act::Nudge) < 1.0 && back.hours[21] > 0.0);
         // Nonsense is passed over, and a file without a beginning is none.
-        assert_eq!(Mind::parse("seen = 5\ntrust = NaN\nlikes Dragon = 1\nhour 99 = 1\n???", 5), Some(Mind::default()));
-        assert_eq!(Mind::parse("", 5), None);
+        assert_eq!(Mind::parse("seen = 5\ntrust = NaN\nlikes Dragon = 1\nhour 99 = 1\n???"), Some(Mind::default()));
+        assert_eq!(Mind::parse(""), None);
         assert!(m.tell().contains("Wave") && m.tell().contains("Nudge") && m.tell().contains("21:00"));
     }
+    /// Switched off for a month, or with a clock that was set back: it is the same cat at the same moment.
     #[test]
-    fn it_misses_you_after_a_day_and_fades_slowly() {
+    fn nothing_goes_by_while_it_is_not_there() {
         let mut m = Mind::default();
-        (0..10).for_each(|_| {
-            m.did(Act::Wave);
-            m.joy(1.0);
-            m.live(4.0, true, false, true, false);
-        });
-        let (trust, wave) = (m.trust, m.fancy(Act::Wave));
-        let day = Mind::parse(&m.write(0), 24 * 3600).unwrap();
-        assert!(day.misses_you() && day.trust > trust * 0.95 && day.fancy(Act::Wave) > 1.0 + (wave - 1.0) * 0.9);
-        // A clock that was set back changes nothing.
-        assert_eq!(Mind::parse(&m.write(5000), 10).unwrap().write(0), m.write(0));
+        m.did(Act::Wave);
+        m.joy(1.0);
+        for seen in [0, 5000, 4_000_000_000] {
+            let back = Mind::parse(&m.write(seen)).unwrap();
+            assert_eq!(back.write(0), m.write(0));
+        }
+    }
+    #[test]
+    fn an_old_file_is_still_read() {
+        let of = |t: &str| Mind::parse(&format!("seen = 5\n{t}")).unwrap().bond.points();
+        assert_eq!((of("trust = 1"), of("trust = 0"), of("trust = -1"), of("bond = 63.5"), of("")), (100.0, 20.0, 0.0, 63.5, 20.0));
     }
 }

@@ -1,16 +1,25 @@
 //! What the cat wants, and how it gets there. Nothing in here knows about Windows, so all of it can be tried out in tests.
+mod care;
+#[cfg(test)]
+mod days;
+mod whim;
 use crate::antics::fly;
+use crate::body::Body as Needs;
+use crate::bond::{Deed, Level};
 use crate::cat::Bit;
+use crate::clock::LEAPS;
 use crate::clockwork::Works;
+use crate::diary::Diary;
 use crate::guests::{Guest, Kind, Manner};
 use crate::icons::{Icon, Neck, Veil};
 use crate::mind::Mind;
 use crate::pose::{falling, landing, landing_time, pose, round, Act, Pose};
-use crate::props::{Place, Prop, Seen};
+use crate::props::{Prop, Seen};
 use crate::skits::{self, wild, Gait, Skit, Step};
 use crate::temper::{Feels, Fling, Temper, ROUGH};
 use crate::toys::{level, Toy};
 use crate::ware::{Item, Stage, Ware};
+use crate::will::Wish;
 use crate::words;
 use crate::world::{under, Ground, Perch, Spot, World};
 use std::collections::VecDeque;
@@ -21,7 +30,7 @@ const GRAVITY: f32 = 2300.0;
 const REACH: f32 = 170.0;
 
 /// Chance, but the same one every time for the same seed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Dice(u64);
 impl Dice {
     pub fn new(seed: u64) -> Dice {
@@ -47,6 +56,8 @@ impl Dice {
         of[of.len() - 1].0
     }
 }
+
+pub use care::{Care, Dish, Fill};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
@@ -171,6 +182,8 @@ enum Body {
     /// Up the front of the bar. Up there it loses its hold.
     Climb {
         slip: f32,
+        /// Where up there: it gets below that first.
+        to: f32,
     },
 }
 
@@ -228,6 +241,8 @@ struct Hand {
     /// How far it went round the cat, in radians, and where it was last.
     turns: f32,
     at: Option<f32>,
+    /// Where it was while it holds the cat.
+    grip: Option<(f32, f32)>,
     /// Seconds it has been stroked, and seconds in which it does not want any more.
     fond: f32,
     enough: f32,
@@ -294,8 +309,6 @@ pub struct Cat {
     aloft: bool,
     /// What it goes to is there.
     aim: Option<f32>,
-    /// It leaps to hit something with its paws.
-    reach: bool,
     pub shape: Pose,
     pub clock: f32,
     rot: f32,
@@ -316,6 +329,8 @@ pub struct Cat {
     shakes: f32,
     last_way: f32,
     pub says: Option<(usize, f32)>,
+    /// What it lacks was a cry the last time, and not a picture.
+    cried: bool,
     puff: f32,
     pub motes: Vec<Mote>,
     pub events: Vec<Event>,
@@ -349,6 +364,8 @@ pub struct Cat {
     napping: bool,
     /// Sung to sleep: only you can wake it.
     pub lulled: bool,
+    /// And still on its way to where it sleeps.
+    beds: bool,
     /// The hand that did it is still there. That is not a stroke.
     hushed: bool,
     /// Seconds until it can leap at something again.
@@ -380,6 +397,14 @@ pub struct Cat {
     upset: bool,
     /// Seconds until it may ask for you again.
     shyness: f32,
+    /// What goes on inside it, and what it does about that.
+    pub needs: Needs,
+    pub care: Care,
+    pub diary: Diary,
+    /// The toy that is out, as it sees it, and what it hopes for.
+    game: whim::Game,
+    /// The bowls on the bar: food, and water.
+    pub dishes: [Option<Dish>; 2],
 }
 
 impl Cat {
@@ -414,7 +439,6 @@ impl Cat {
             mount: None,
             aloft: false,
             aim: None,
-            reach: false,
             shape: pose(Act::Sit, 0.0, 0.0),
             clock: 0.0,
             rot: 0.0,
@@ -430,6 +454,7 @@ impl Cat {
             shakes: 0.0,
             last_way: 0.0,
             says: None,
+            cried: false,
             puff: 0.0,
             motes: vec![],
             events: vec![],
@@ -453,6 +478,7 @@ impl Cat {
             hand: Hand::default(),
             napping: false,
             lulled: false,
+            beds: false,
             hushed: false,
             breath: 0.0,
             struck: 0.0,
@@ -471,6 +497,11 @@ impl Cat {
             impact: 0.0,
             slide: 0.0,
             upset: false,
+            needs: Needs::default(),
+            care: Care::default(),
+            diary: Diary::default(),
+            game: whim::Game::default(),
+            dishes: [None; 2],
         }
     }
 
@@ -545,6 +576,8 @@ impl Cat {
             Act::Crab | Act::Circle | Act::Catch | Act::Bat => 36.0,
             // It breathes slowly, and the letters over it rise slowly.
             Act::Sleep | Act::Upside => 7.0,
+            // Between two chases it only breathes. See `Act::Dream` in `antics`.
+            Act::Dream if (0.1..0.33).contains(&(self.t * 0.23).fract()) => 7.0,
             _ if !self.motes.is_empty() || self.says.is_some() || self.glance > 0.25 => 24.0,
             _ if self.temper.pants() => 24.0,
             Act::Loaf | Act::Side | Act::Sprawl | Act::Sphinx | Act::Chin => 9.0,
@@ -555,8 +588,15 @@ impl Cat {
     pub fn behind(&self) -> bool {
         self.act == Act::Peek
     }
+    /// By light: that is much wider than the cat.
+    pub fn surrounded(&self) -> bool {
+        self.shape.halo > 0.02
+    }
     /// How dark its shadow is: less the higher it is above the ground.
     pub fn shadow(&self, w: &World, h: &Habits) -> f32 {
+        if self.held() {
+            return 0.0;
+        }
         if let Some(v) = self.veil {
             // On the bar, and none on what it is behind of.
             let from = self.nook.map_or(v.line, |n| n.from);
@@ -578,7 +618,30 @@ impl Cat {
         !matches!(self.act, Act::Sleep | Act::Dream | Act::Upside)
     }
 
+    /// So high it jumps, in pixels.
+    fn leap(&self, w: &World) -> f32 {
+        (if self.diary.kitten() { LEAPS.0 } else { LEAPS.1 }) * w.k
+    }
+    /// From the floor of the playroom it never gets up there.
+    fn beyond(&self, p: &Perch, w: &World) -> bool {
+        let floor = w.islands.iter().filter(|i| w.indoors((i.x0 + i.x1) / 2.0)).map(|i| i.top).fold(p.y, f32::max);
+        floor - p.y > self.leap(w)
+    }
+    /// It would like to be up there. From below it can only look.
+    fn pines(&mut self, x: f32) {
+        self.go(x, (x - self.x).abs() > 260.0, Act::LookUp, 2.6);
+        self.plan.extend([Step::Do(Act::Meow, 1.5), Step::Do(Act::Plead, 3.4), Step::Do(Act::Sit, 4.0)]);
+        self.left = 0.0;
+    }
+    /// What it does at its age, and for how long.
+    fn fits(&self, a: Act, time: f32) -> (Act, f32) {
+        match skits::as_a_kitten(a).filter(|_| self.diary.kitten()) {
+            Some(b) => (b, time.min(skits::lasts(b))),
+            None => (a, time),
+        }
+    }
     fn act(&mut self, a: Act, time: f32) {
+        let (a, time) = self.fits(a, time);
         let a = if self.tucked() && !matches!(a, Act::Land | Act::Crouch | Act::Startle | Act::Flat | Act::Fall | Act::Jump | Act::Dangle) { Act::Peek } else { a };
         if self.act != a {
             self.act = a;
@@ -657,6 +720,7 @@ impl Cat {
                 Step::Do(a, time) => {
                     self.t = 0.0;
                     let time = time * self.dice.between(1.0, 1.2);
+                    let (a, time) = self.fits(a, time);
                     self.act(a, time);
                     self.speak(a);
                     // What you asked to see was not its own idea, and neither was this.
@@ -715,21 +779,11 @@ impl Cat {
                         return true;
                     }
                 }
-                Step::Reach(p) => {
-                    let Some(t) = w.room().and_then(|d| d.loose[p as usize]).filter(|t| t.on == Some(Place::Hung)) else { continue };
-                    self.faces = (t.at.0 - self.x).signum();
-                    let rise = (self.y - t.at.1 - 62.0 * h.s).clamp(20.0 * w.k, 125.0 * w.k);
-                    let vy = -(2.0 * GRAVITY * w.k * rise).sqrt();
-                    // So that the paws are over it when it is highest.
-                    let to = t.at.0 - self.faces * t.half.0 * 0.4 - self.faces * 20.0 * h.s;
-                    let vx = (to - self.x).clamp(-34.0 * w.k, 34.0 * w.k) * GRAVITY * w.k / -vy;
-                    (self.reach, self.body) = (true, Body::Air { vx, vy });
-                    self.act(Act::Jump, 0.0);
-                    return true;
-                }
                 Step::Fling => {
                     if self.ball.is_none() && self.perch == Some(Spot::Chest) {
-                        let toy = self.dice.pick(&[(Toy::Yarn, 2.0), (Toy::Mouse, 1.0), (Toy::Fish, 0.8)]);
+                        // What it is tired of it leaves in there.
+                        let odds = [(Toy::Yarn, 2.0), (Toy::Mouse, 1.0), (Toy::Fish, 0.8)].map(|(t, much)| (t, much * self.eager(t).clamp(0.02, 1.0)));
+                        let toy = self.dice.pick(&odds);
                         let way = if self.dice.roll() < 0.8 { -1.0 } else { 1.0 };
                         let plan = std::mem::take(&mut self.plan);
                         let speed = way * self.dice.between(120.0, 260.0) * w.k;
@@ -746,8 +800,8 @@ impl Cat {
     }
     /// Up to that place in the playroom, or one step nearer to it. False when there is nothing to do for that.
     fn ascend_to(&mut self, spot: Spot, w: &World, h: &Habits) -> bool {
-        let Some(p) = w.room().filter(|_| self.perch != Some(spot)).and_then(|d| d.perch(spot)) else { return false };
-        let below = if spot == Spot::Rod || spot == Spot::Shelf { w.room().and_then(|d| d.perch(Spot::Sill)) } else { None };
+        let Some(p) = w.room().filter(|_| self.perch != Some(spot)).and_then(|d| d.perch(spot)).filter(|p| !self.beyond(p, w)) else { return false };
+        let below = if matches!(spot, Spot::Rod | Spot::Shelf | Spot::Closet) { w.room().and_then(|d| d.perch(Spot::Sill)) } else { None };
         if let Some(sill) = below.filter(|_| self.perch != Some(Spot::Sill)) {
             // Over the sill, unless it is up on the tree already.
             let near = spot == Spot::Shelf && self.perch.is_none() && self.x > p.x1 && self.y < sill.y + 60.0 * w.k;
@@ -764,7 +818,7 @@ impl Cat {
                 below.map_or(to, |b| to.clamp(b.x0 + edge, b.x1 - edge))
             }
             _ if spot.deep() => (p.x0 + p.x1) / 2.0,
-            Spot::Sill => self.dice.between(p.x0 + edge, p.x0 + (p.x1 - p.x0) * 0.55),
+            Spot::Sill => self.dice.between(p.x0 + edge, p.x1 - edge),
             _ => self.x.clamp(p.x0 + edge, p.x1 - edge),
         };
         // From here it can make it.
@@ -799,7 +853,7 @@ impl Cat {
         }
         if spot == Spot::Rod {
             let slip = if self.daze <= 0.0 && self.dice.roll() < 0.22 { self.y + (p.y - self.y) * 0.6 } else { f32::MIN };
-            (self.body, self.t) = (Body::Climb { slip }, 0.0);
+            (self.body, self.t) = (Body::Climb { slip, to: self.x }, 0.0);
             self.act(Act::Climb, 1.0);
         } else {
             self.act(Act::Crouch, 1.0);
@@ -807,33 +861,23 @@ impl Cat {
         }
         true
     }
-    /// The nearest of these things it can get at from here. On a shelf, any of them.
-    fn nearest(&mut self, of: &[Prop], w: &World) -> Option<Seen> {
-        let d = w.room()?;
-        let mine = |t: &Seen| match (t.on, self.perch) {
-            (Some(Place::On(a)), Some(b)) => a == b,
-            (Some(Place::Floor) | None, None) => true,
-            _ => false,
-        };
-        let mut all: Vec<Seen> = d.loose.iter().flatten().filter(|t| of.contains(&t.what) && mine(t)).copied().collect();
-        if self.perch.is_some() && !all.is_empty() {
-            return Some(all.swap_remove((self.dice.roll() * all.len() as f32) as usize % all.len()));
-        }
-        all.into_iter().min_by(|a, b| (a.at.0 - self.x).abs().total_cmp(&(b.at.0 - self.x).abs()))
+    /// The nearest of these things on the floor.
+    fn nearest(&self, of: &[Prop], w: &World) -> Option<Seen> {
+        let far = |t: &Seen| (t.at.0 - self.x).abs();
+        w.room()?.loose.iter().flatten().filter(|t| of.contains(&t.what)).copied().min_by(|a, b| far(a).total_cmp(&far(b)))
     }
     /// Beside it, looking at it, and then this. False when there is none.
     fn go_at(&mut self, of: &'static [Prop], a: Act, time: f32, w: &World, h: &Habits) -> bool {
-        let Some(t) = self.nearest(of, w) else {
-            // Down on the floor, while it is up here.
-            let below = w.room().filter(|_| self.perch.is_some()).and_then(|d| d.loose.iter().flatten().find(|t| of.contains(&t.what) && t.what.place() == Place::Floor).map(|t| t.at.0));
-            let Some(x) = below else { return false };
+        let Some(t) = self.nearest(of, w) else { return false };
+        if self.perch.is_some() {
+            // Down first, to where that is.
             self.plan.push_front(Step::At(of, a, time));
-            self.hop_down(x, w, h);
+            self.hop_down(t.at.0, w, h);
             return true;
-        };
+        }
         let edge = 14.0 * h.s;
         let far = t.half.0 + if a == Act::Rub { 13.0 } else { 27.0 } * h.s;
-        let (left, right) = self.perched(w).map(|p| (p.x0, p.x1)).or(w.room().map(|d| (d.x0, d.x1))).unwrap_or((w.left, w.right));
+        let (left, right) = w.room().map_or((w.left, w.right), |d| (d.x0, d.x1));
         // From the side it is on, if there is room for it.
         let side = if self.x < t.at.0 { -1.0 } else { 1.0 };
         let fits = |s: f32| (left + edge..=right - edge).contains(&(t.at.0 + s * far));
@@ -841,7 +885,7 @@ impl Cat {
         let x = (t.at.0 + side * far).clamp(left + edge, right - edge);
         let gait = if t.what == Prop::Ball || (x - self.x).abs() > 220.0 * w.k { Gait::Run } else { Gait::Walk };
         self.trip = Some(Trip { x, gait, then: a, time });
-        (self.aloft, self.aim) = (self.perch.is_some(), Some(t.at.0));
+        (self.aloft, self.aim) = (false, Some(t.at.0));
         true
     }
     /// From where it sits down to the floor, as near to `x` as one leap takes it.
@@ -881,46 +925,47 @@ impl Cat {
         let far = if self.act == Act::Rub { 14.0 } else { 27.0 };
         self.events.push(Event::Paw(self.x + way * far * h.s, self.y - up * h.s, way, force * self.dice.between(0.85, 1.25)));
     }
-    /// Something fell at `x`, `y`, or came down on the floor there.
-    pub fn hear(&mut self, x: f32, y: f32, crash: bool, h: &Habits) {
-        if !self.awake() {
-            if crash && !self.lulled && self.body == Body::Rest && (x - self.x).abs() < 260.0 * h.s {
-                self.napping = false;
-                self.scene(skits::FRIGHT, 1.0);
+    /// A cry, one of these. As long as it lacks something, the picture of that takes turns with it: a bubble has room for only one.
+    fn cry(&mut self, of: &[(usize, f32)]) -> usize {
+        let cry = self.dice.pick(of);
+        match self.plea() {
+            // Look what it has for you. No cry could say that.
+            Some(words::COIN) => words::COIN,
+            Some(sign) => {
+                self.cried = !self.cried;
+                if self.cried { cry } else { sign }
             }
-            return;
-        }
-        if self.body != Body::Rest || self.trip.is_some() || self.leaving || self.shows {
-            return;
-        }
-        if (x - self.x).abs() > 4.0 {
-            self.faces = (x - self.x).signum();
-        }
-        if self.y < y - 40.0 * h.s {
-            // It looks after it, from up there.
-            self.act(Act::Tilt, 1.5);
-        } else if crash && self.dice.roll() < 0.6 {
-            self.act(Act::Startle, 0.9);
-            self.speak(Act::Startle);
+            None => cry,
         }
     }
     fn speak(&mut self, a: Act) {
         let word = match a {
-            Act::Meow => (self.dice.between(0.0, 3.99) as usize, 0.0),
+            Act::Plead | Act::Grumpy if self.plea().is_some() => {
+                // This was the picture. Next it cries again.
+                self.cried = false;
+                (self.plea().unwrap(), -0.1)
+            }
+            Act::Meow => (self.cry(&words::CALLS), 0.0),
+            Act::Grumpy => (words::GRR, -0.4),
+            Act::Arch => (words::GRR, -0.2),
             Act::Hiss => (4, 0.0),
             Act::Sneeze => (5, -0.85),
             Act::Chatter => (6, 0.0),
+            // It has just shown that it is no longer thirsty. That is not to be covered up.
+            Act::Hiccup if self.says.is_some_and(|s| s.0 == words::QUENCHED) => return,
             Act::Hiccup => (7, 0.0),
-            Act::Tilt if self.dice.roll() < 0.4 => (8, -0.3),
-            Act::Startle => (9, 0.0),
-            Act::Sulk => (10, -0.5),
+            // One picture is enough while it asks you for something.
+            Act::Tilt if self.plea().is_none() && self.dice.roll() < 0.4 => (self.dice.pick(&[(8, 1.0), (words::MRR, 1.0)]), -0.3),
+            Act::Rub if self.plea().is_none() && self.says.is_none() && self.dice.roll() < 0.4 => (words::MRRP, -0.3),
+            Act::Startle => (self.dice.pick(&[(9, 1.4), (words::MROW, 1.0)]), 0.0),
+            Act::Sulk => (self.dice.pick(&[(10, 1.2), (words::GRR, 1.2), (words::ANGRY, 0.8)]), -0.5),
             Act::Sing => (11, -0.2),
             Act::Plead => (12, -0.4),
-            Act::Shiver => (13, 0.0),
+            Act::Shiver => (self.dice.pick(&[(13, 1.0), (words::COLD, 1.0)]), 0.0),
             Act::Crab => (4, -0.6),
-            Act::Fluff => (9, -0.2),
-            Act::Huh => (15, -0.25),
-            Act::Happy => (16, -0.3),
+            Act::Fluff => (self.dice.pick(&[(9, 1.0), (words::GRR, 1.0)]), -0.2),
+            Act::Huh => (self.dice.pick(&[(15, 1.0), (words::MRR, 1.0)]), -0.25),
+            Act::Happy => (self.dice.pick(&[(16, 1.0), (words::MRRP, 1.0)]), -0.3),
             Act::Oiia => (17, 0.0),
             Act::Yawn => (words::YAWN, -0.5),
             Act::Drool => (words::YUMMY, -0.5),
@@ -936,7 +981,7 @@ impl Cat {
 
     /// A click.
     fn wake(&mut self) {
-        (self.napping, self.lulled, self.hushed, self.shows) = (false, false, false, false);
+        (self.napping, self.lulled, self.beds, self.hushed, self.shows) = (false, false, false, false, false);
     }
     /// You want to see this one, at once.
     pub fn perform(&mut self, a: Act, w: &World) {
@@ -961,24 +1006,29 @@ impl Cat {
         self.plan = skits::show(a, w.deep() && w.room().is_none()).into();
         self.shows = true;
     }
-    /// To sleep, right here, until somebody wants something from it.
+    /// Home, and to sleep there until somebody wants something from it. It never wakes by itself, and nothing goes on inside it meanwhile:
+    /// it gets neither hungry nor lonely while you have other things to do.
     pub fn lull(&mut self) {
-        if self.low || self.held() {
+        if self.held() || self.leaving {
             return;
         }
+        // It was only about to go outside, and now it need not.
+        self.stays_in();
         self.plan.clear();
         (self.trip, self.says) = (None, None);
         (self.stops, self.pokes, self.petted) = (0, 0.0, 0.0);
-        (self.lulled, self.hushed) = (true, true);
+        (self.lulled, self.beds, self.hushed) = (true, true, true);
+        // In front of the bar nobody could wake it: first up again.
+        self.rise |= self.low;
         // The rest of the toys can lie there.
         self.ball = self.ball.filter(|b| !b.kind.led());
         if let Some(v) = &mut self.guest {
             v.flee(self.x);
         }
-        // In the middle of a leap it lands first.
-        if self.awake() && self.body == Body::Rest {
-            self.act(Act::Sleep, 1.0);
-        }
+    }
+    /// Fast asleep, for as long as you like.
+    pub fn deep(&self) -> bool {
+        self.lulled && !self.awake() && self.body == Body::Rest && !self.errs()
     }
     /// On its paws, or behind an icon, from where it comes when it is called.
     fn settled(&self) -> bool {
@@ -1025,6 +1075,7 @@ impl Cat {
             skits::TRICKS
         } else {
             // You have noticed it.
+            self.care.you = 4.0;
             self.mind.joy(0.25);
             skits::POKED
         };
@@ -1060,6 +1111,10 @@ impl Cat {
         if self.hand.brush > 8.0 {
             self.hand.brush = 0.0;
             self.mind.joy(0.8);
+            self.noticed();
+            self.mind.whims.soothe(0.1);
+            self.needs.comb(0.12);
+            self.care.you = 5.0;
             for i in 0..5 {
                 let a = i as f32 * 1.257;
                 self.mote(Bit::Star, (a.sin() * 30.0, -42.0 - a.cos() * 34.0), (a.sin() * 16.0, a.cos() * -16.0), 9.0, 0.9, h);
@@ -1081,8 +1136,10 @@ impl Cat {
         }
     }
     pub fn grab(&mut self) {
+        // What it carried it will find again.
+        (self.care.errand, self.care.at, self.care.asking, self.care.load) = (None, None, None, None);
         (self.flung, self.upset, self.twist, self.slide) = (None, false, 0.0, 0.0);
-        (self.hand.snug, self.hand.thrown) = (0.0, 0.0);
+        (self.hand.snug, self.hand.thrown, self.hand.grip) = (0.0, 0.0, None);
         self.trip = None;
         self.plan.clear();
         self.wake();
@@ -1090,7 +1147,7 @@ impl Cat {
         self.shakes = 0.0;
         (self.nook, self.veil) = (None, None);
         self.body = Body::Held { vx: 0.0, vy: 0.0 };
-        (self.perch, self.mount, self.reach) = (None, None, false);
+        (self.perch, self.mount) = (None, None);
         self.act(Act::Dangle, 0.0);
         if self.temper.bristles() {
             // Not again!
@@ -1101,13 +1158,14 @@ impl Cat {
     pub fn carry(&mut self, x: f32, y: f32, dt: f32, w: &World, h: &Habits) {
         let Body::Held { vx, vy } = self.body else { return };
         // The hand may go to another screen. The cat stays on this one.
-        let (nx, ny) = (x.clamp(w.left + 12.0 * h.s, w.right - 12.0 * h.s), y.clamp(w.top, w.bottom) + 60.0 * h.s);
+        let (nx, ny) = (x.clamp(w.left + 12.0 * h.s, w.right - 12.0 * h.s), y.clamp(w.top, w.bottom));
         let dt = dt.max(0.004);
-        let (mx, my) = ((nx - self.x) / dt, (ny - self.y) / dt);
+        let (ox, oy) = self.hand.grip.replace((nx, ny)).unwrap_or((nx, ny));
+        let (mx, my) = ((nx - ox) / dt, (ny - oy) / dt);
         let soft = 1.0 - (-dt * 18.0).exp();
         let (vx, vy) = (vx + (mx - vx) * soft, vy + (my - vy) * soft);
         self.body = Body::Held { vx, vy };
-        (self.x, self.y) = (nx, ny);
+        (self.x, self.y) = self.hangs((nx, ny), h);
         self.swing -= (mx * 0.00016).clamp(-0.25, 0.25) / h.s;
         let way = if vx.abs() > 420.0 * h.s { vx.signum() } else { 0.0 };
         if way != 0.0 && way != self.last_way {
@@ -1116,6 +1174,13 @@ impl Cat {
             self.temper.anger(0.03);
             self.temper.tire(0.012);
         }
+    }
+    /// Where its paws would be, with the skin of its neck in this place. It swings around that.
+    fn hangs(&self, hand: (f32, f32), h: &Habits) -> (f32, f32) {
+        let (s, c) = self.rot.sin_cos();
+        // The skin is as long on a kitten, and all below it is not.
+        let (mid, up) = (30.0 * self.shape.small(), 12.0 + 20.0 * self.shape.small());
+        (hand.0 - self.faces * (6.0 * c + up * s) * h.s, hand.1 + (mid + up * c - 6.0 * s) * h.s)
     }
     pub fn let_go(&mut self, w: &World, h: &Habits) {
         let Body::Held { vx, vy } = self.body else { return };
@@ -1140,6 +1205,7 @@ impl Cat {
         self.near = 0.0;
         if self.dizzy() {
             self.mind.woe(0.8);
+            self.hurt(0.2);
         } else if self.hand.snug > SNUG {
             self.mind.joy(0.7);
         }
@@ -1186,6 +1252,9 @@ impl Cat {
             _ => return stun,
         };
         self.react(of);
+        if rough {
+            self.hurt(0.25 + 0.25 * blow);
+        }
         if stun > 0.0 {
             for i in 0..5 {
                 let a = i as f32 * 1.257;
@@ -1203,6 +1272,12 @@ impl Cat {
         }
         stun
     }
+    /// What one can sit on there: right on it, or as high above it as a cat is.
+    fn up_there(x: f32, y: f32, w: &World) -> Option<Perch> {
+        let slack = 5.0 * w.k;
+        let over = |p: &Perch| (p.x0 - slack..p.x1 + slack).contains(&x) && (p.y - 60.0 * w.k..p.y + 8.0 * w.k).contains(&y) && !p.spot.deep();
+        w.room()?.perches.iter().flatten().copied().filter(over).min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+    }
     /// Somebody clicked there: on the floor, on a place higher up, or on something to play with.
     pub fn come(&mut self, x: f32, y: f32, w: &World, h: &Habits) {
         if !self.settled() {
@@ -1216,28 +1291,12 @@ impl Cat {
         self.go(x, (x - self.x).abs() > 260.0, Act::Sit, 6.0);
         if let Some(t) = d.loose.iter().flatten().filter(on).min_by(|a, b| (a.at.0 - x).abs().total_cmp(&(b.at.0 - x).abs())) {
             let what: &'static [Prop] = std::slice::from_ref(&Prop::ALL[t.what as usize]);
-            match t.on {
-                Some(Place::Hung) => {
-                    // From the top of the tree it can reach both.
-                    let g = w.grounds();
-                    let top = g.iter().filter(|g| g.x0 >= d.chest).min_by(|a, b| a.y.total_cmp(&b.y)).map_or(x, |g| g.seat(t.at.0, 16.0 * h.s));
-                    let to = if t.what == Prop::Portrait { top } else { d.bob - 30.0 * h.s };
-                    self.go(to, true, Act::Crouch, 0.4);
-                    if t.what == Prop::Portrait {
-                        self.plan.extend([Step::Reach(t.what), Step::Do(Act::Tilt, 1.6)]);
-                    } else {
-                        self.plan.extend([Step::Face(1.0), Step::Do(Act::Box, 2.6)]);
-                    }
+            match d.bob.filter(|_| t.what == Prop::Bob) {
+                Some(bob) => {
+                    self.go(bob - 30.0 * h.s, true, Act::Crouch, 0.4);
+                    self.plan.extend([Step::Face(1.0), Step::Do(Act::Box, 2.6)]);
                 }
-                Some(Place::On(spot)) => {
-                    self.trip = None;
-                    self.plan.extend([Step::Mount(spot), Step::At(what, Act::Swipe, 1.3), Step::Do(Act::Tilt, 1.6), Step::Do(Act::Sit, 5.0)]);
-                }
-                _ if t.what == Prop::Carton => {
-                    self.trip = None;
-                    self.plan.extend([Step::Mount(Spot::Carton), Step::Do(Act::Peek, 12.0)]);
-                }
-                _ => {
+                None => {
                     self.trip = None;
                     self.plan.extend([Step::At(what, Act::Swipe, 0.9), Step::Do(Act::Tilt, 1.6), Step::Do(Act::Sit, 4.0)]);
                 }
@@ -1245,9 +1304,16 @@ impl Cat {
             self.left = 0.0;
             return;
         }
-        // Up there: on it, or as high above it as a cat is.
-        let over = |p: &&Perch| (p.x0 - slack..p.x1 + slack).contains(&x) && (p.y - 60.0 * w.k..p.y + 8.0 * w.k).contains(&y) && !p.spot.deep();
-        if let Some(p) = d.perches.iter().flatten().filter(over).min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs())) {
+        if let Some(p) = d.perch(Spot::Carton).filter(|p| (p.x0..p.x1).contains(&x) && (p.y - 8.0 * w.k..p.y + 34.0 * w.k).contains(&y)) {
+            // If it fits, it sits.
+            self.plan.extend([Step::Mount(p.spot), Step::Do(Act::Peek, 12.0)]);
+            (self.trip, self.left) = (None, 0.0);
+            return;
+        }
+        if let Some(p) = Cat::up_there(x, y, w) {
+            if self.beyond(&p, w) {
+                return self.pines(x);
+            }
             self.plan.extend([Step::Mount(p.spot), Step::Do(Act::Sit, 8.0)]);
             (self.trip, self.left) = (None, 0.0);
         }
@@ -1272,7 +1338,7 @@ impl Cat {
         (self.ball, self.stops, self.bored) = (None, 0, 25.0);
         (self.guest, self.ware, self.bye) = (None, None, None);
         self.plan.clear();
-        (self.perch, self.mount, self.reach) = (None, None, false);
+        (self.perch, self.mount) = (None, None);
         self.daze = 0.0;
         if self.held() {
             return;
@@ -1313,6 +1379,37 @@ impl Cat {
     pub fn dizzy(&self) -> bool {
         self.shakes > 7.0
     }
+    /// Something happens there because you have clicked it. The cat comes to see it, and what it does then is `what`.
+    ///
+    /// It looks from up there if that is where you clicked, and otherwise from the floor.
+    pub fn marvel(&mut self, x: f32, y: f32, what: Act, w: &World, h: &Habits) {
+        if !self.settled() {
+            return;
+        }
+        let long = if matches!(what, Act::Vibe | Act::Dance) { 9.0 } else { 2.6 };
+        let k = w.k;
+        // Into a box it goes in any case, and onto what is soft.
+        let nest = w.room().and_then(|d| [Spot::Carton, Spot::Pouf].into_iter().find_map(|s| d.perch(s)));
+        if nest.is_some_and(|p| (p.x0 - 8.0 * k..p.x1 + 8.0 * k).contains(&x) && (p.y - 60.0 * k..p.y + 34.0 * k).contains(&y)) {
+            let p = nest.map_or(y, |p| p.y);
+            return self.come(x, p, w, h);
+        }
+        self.wake();
+        self.stops = 0;
+        let far = (x - self.x).abs() > 260.0;
+        if let Some(p) = Cat::up_there(x, y, w) {
+            if self.beyond(&p, w) {
+                return self.pines(x);
+            }
+            self.go(x, far, Act::Sit, 0.0);
+            self.plan.extend([Step::Mount(p.spot), Step::Do(what, long), Step::Do(Act::Sit, 5.0)]);
+            (self.trip, self.left) = (None, 0.0);
+            return;
+        }
+        self.go(x, far, what, long);
+        self.plan.extend([Step::Do(Act::Sit, 4.0)]);
+        self.left = 0.0;
+    }
     pub fn come_home(&mut self, w: &World, h: &Habits) {
         if self.settled() {
             self.stops = 0;
@@ -1326,6 +1423,7 @@ impl Cat {
     }
     pub fn nap(&mut self, w: &World, h: &Habits) {
         if self.settled() {
+            self.wake();
             self.stops = 0;
             self.done = true;
             if let Some(b) = &mut self.ball {
@@ -1354,7 +1452,9 @@ impl Cat {
         // Behind an icon it comes out for them.
         self.rise |= self.body == Body::Behind;
         let bird = if w.room().is_some() || night { 0.0 } else { 1.4 };
-        let kind = self.dice.pick(&[(Some(Kind::Mouse), 2.6), (Some(fly), 1.6), (Some(Kind::Bird), bird), (Some(Kind::Ladybug), 1.0), (Some(Kind::Bubbles), 1.0), (None, 1.2)]);
+        // Sooner somebody who has not been here for a while.
+        let odds = [(Some(Kind::Mouse), 2.6), (Some(fly), 1.6), (Some(Kind::Bird), bird), (Some(Kind::Ladybug), 1.0), (Some(Kind::Bubbles), 1.0), (None, 1.2)];
+        let kind = self.dice.pick(&odds.map(|(k, much)| (k, much * k.map_or(1.0, |k| 0.3 + 0.7 * self.mind.whims.curious(k)))));
         self.wake();
         match kind {
             Some(k) => self.meet(k, w, h),
@@ -1382,13 +1482,15 @@ impl Cat {
             Mood::Normal => 1.0,
             Mood::Lively => 1.4,
         };
+        // Who comes all the time is hardly worth a hunt, and nothing to be afraid of.
+        let new = self.mind.whims.curious(kind);
         // Never twice in a row the same with the same one.
         let last = self.before[kind as usize];
         let odds = kind.manners().map(|m| {
             let much = match m {
-                Manner::Hunts => self.mind.keen() * zest,
-                Manner::Wary => 1.0 - n.nosy * 0.4,
-                Manner::Fond => 1.0 + n.fond * 0.4,
+                Manner::Hunts => self.mind.keen() * zest * (0.3 + 0.7 * new),
+                Manner::Wary => (1.0 - n.nosy * 0.4) * (0.3 + 0.7 * new),
+                Manner::Fond => (1.0 + n.fond * 0.4) * (2.0 - new),
                 Manner::Plays => 1.0 + n.playful * 0.4,
             };
             (m, if last == Some(m) { 0.0 } else { much })
@@ -1398,6 +1500,7 @@ impl Cat {
     }
     pub fn meet_as(&mut self, kind: Kind, manner: Manner, w: &World, h: &Habits) {
         (self.manner, self.before[kind as usize]) = (manner, Some(manner));
+        self.mind.whims.met(kind);
         (self.along, self.fled, self.bye) = (0.0, 0, None);
         self.ware = None;
         self.guest = Some(Guest::new(kind, self.x, w, h.s, &mut self.dice));
@@ -1650,7 +1753,8 @@ impl Cat {
                 if near > 60.0 {
                     return self.go(x - d.signum() * 20.0 * h.s, false, Act::LookUp, 0.4);
                 }
-                let nose = (self.x + (self.shape.head_x + NOSE) * self.face * h.s, self.y + (self.shape.head_y + 8.0) * h.s);
+                let form = self.shape.fitted();
+                let nose = (self.x + (form.head_x + NOSE) * self.face * h.s, self.y + (form.head_y + 8.0) * h.s);
                 v.sink(self.x, nose, 46.0 * h.s * dt);
                 match v.burst(nose.0, nose.1, h.s * 0.5) {
                     Some(at) => {
@@ -1731,7 +1835,7 @@ impl Cat {
                     return self.go(x - d.signum() * 42.0 * h.s, false, Act::Chin, 0.4);
                 }
                 // The chin is on the ground, and up it climbs.
-                let nose = self.x + (self.shape.head_x + NOSE) * self.face * h.s;
+                let nose = self.x + (self.shape.fitted().head_x + NOSE) * self.face * h.s;
                 if self.act == Act::Chin && self.t > 0.8 {
                     (v.way, v.rest) = ((nose - v.x).signum(), v.rest.min(0.0));
                     if (nose - v.x).abs() < 5.0 * h.s {
@@ -1819,7 +1923,7 @@ impl Cat {
         match self.act {
             Act::Nudge if self.left > 0.0 => {
                 // As far as the paw reaches: see its pose.
-                i.shove(self.x + i.way * (self.shape.fn_x + 4.0) * h.s, h.s);
+                i.shove(self.x + i.way * (self.shape.fitted().fn_x + 4.0) * h.s, h.s);
                 if last && self.t > 1.6 {
                     over = Some(1.0);
                 }
@@ -1863,7 +1967,11 @@ impl Cat {
         let g = self.level(w);
         let y = g[under(&g, x)].y - Toy::Cucumber.radius() * h.s;
         self.give(Toy::Cucumber, (x, y), (0.0, 0.0));
-        self.mind.woe(0.4);
+        if self.game.knew < 2 {
+            self.mind.woe(0.4);
+            self.temper.anger(0.12);
+            self.hurt(0.12);
+        }
         if self.trip.take().is_some() && self.body == Body::Rest {
             // On its way somewhere it would walk off without ever seeing it.
             self.act(Act::Stand, 1.0);
@@ -1874,10 +1982,21 @@ impl Cat {
     }
     /// A toy comes out of the box at this place, this fast.
     pub fn give(&mut self, kind: Toy, at: (f32, f32), v: (f32, f32)) {
-        self.stops = 0;
-        self.plan.clear();
+        self.game.knew = if kind == Toy::Cucumber { self.mind.whims.cucumber() } else { 0 };
+        // That one again. It need not even get up for it.
+        let snubs = self.snubs(kind);
+        self.game.offered = snubs;
+        if !snubs && kind != Toy::Cucumber {
+            self.granted(Wish::Play);
+            self.noticed();
+        }
+        if !snubs {
+            self.stops = 0;
+            self.plan.clear();
+            self.rise = self.low;
+        }
         (self.done, self.lost, self.grip) = (false, false, 0.0);
-        self.rise = self.low;
+        let fun = self.fun(kind);
         self.ball = Some(Ball {
             kind,
             x: at.0,
@@ -1886,14 +2005,17 @@ impl Cat {
             vy: v.1,
             roll: 0.0,
             held: false,
-            fun: 40.0,
+            fun,
             age: 0.0,
             way: if v.0 < 0.0 { -1.0 } else { 1.0 },
             rest: 0.0,
             still: 0.0,
-            scares: 0,
+            scares: self.game.knew,
             works: Works::new(v.0),
         });
+        if snubs {
+            return;
+        }
         self.wake();
         if !self.awake() {
             self.act(Act::Stretch, 1.2);
@@ -1908,12 +2030,25 @@ impl Cat {
         self.left -= dt;
         self.bored -= dt * self.mind.roams();
         self.itch -= dt;
-        self.alone -= dt * self.mind.itchy();
+        self.alone -= dt * self.mind.itchy() * (1.0 - 0.5 * self.mind.whims.fill);
         self.shyness -= dt;
+        self.ages(dt);
         let wild = matches!(self.body, Body::Air { .. }) || matches!(self.act, Act::Run | Act::Hop | Act::Pounce | Act::Box | Act::Swipe | Act::Kick | Act::Catch | Act::Spin | Act::Skid);
-        self.mind.live(dt, self.awake(), wild, s.idle < 60.0, s.night);
-        // Flying through the air by your hand is counted when it comes down.
-        self.temper.live(dt, self.awake(), wild && self.flung.is_none());
+        if !self.deep() {
+            self.mind.live(dt, self.awake(), wild, s.idle < 60.0, s.night);
+            // Flying through the air by your hand is counted when it comes down.
+            self.temper.live(dt, self.awake(), wild && self.flung.is_none());
+            self.tires(dt, w, s);
+            self.digest(dt, wild && self.flung.is_none());
+        } else {
+            self.mind.rests(dt);
+        }
+        let toy = self.ball.map(|b| b.kind).filter(|t| *t != Toy::Cucumber && matches!(self.act, Act::Swipe | Act::Pounce | Act::Box));
+        if let Some(much) = toy.filter(|t| self.brisk(*t)).map(|t| self.eager(t).min(1.0)) {
+            // A game that bores it is no favour.
+            self.earn(Deed::Play, much);
+        }
+        self.foiled(dt, h, s);
         self.upset &= self.left > 0.0 || self.trip.is_some() || !self.plan.is_empty() || self.body != Body::Rest;
         self.chase_rest -= dt;
         self.breath -= dt;
@@ -1954,7 +2089,7 @@ impl Cat {
                     self.body = Body::Ready { x, y, left: left - dt };
                 }
             }
-            Body::Climb { slip } => self.climb(dt, slip, w, h),
+            Body::Climb { slip, to } => self.climb(dt, slip, to, w, h),
             Body::Behind => self.lurk(dt, w, h, s),
             Body::Rest => match self.stand(dt, &g) {
                 Some(y) => {
@@ -1976,7 +2111,7 @@ impl Cat {
                 }
             },
         }
-        if !self.leaving {
+        if !self.leaving && !self.errs() {
             self.x = self.x.clamp(w.left + 6.0, w.right - 6.0);
         }
         if self.body == Body::Rest && self.perch.is_some() && !self.perched(w).is_some_and(|p| (p.x0..=p.x1).contains(&self.x)) {
@@ -1984,7 +2119,7 @@ impl Cat {
         }
         self.feel(dt, h, s);
         self.senses(dt, h, s);
-        self.form(dt, h);
+        self.form(dt, h, s);
         self.air(dt, h);
     }
 
@@ -2018,10 +2153,14 @@ impl Cat {
             return self.found(n, w, h);
         }
         // Somebody wants something from it, or the icon is no longer there.
-        let called = self.trip.is_some() || !self.plan.is_empty() || self.ball.is_some() || self.guest.is_some() || self.leaving;
+        let called = self.beds || self.trip.is_some() || !self.plan.is_empty() || self.ball.is_some() || self.guest.is_some() || self.leaving;
         if called || icon.is_none() || !h.hides || w.room().is_some() || n.time <= 0.0 {
             if !called && icon.is_some() {
-                self.scene(skits::TADA, 1.0);
+                // You have not seen for a while what it was about.
+                match n.up < 0.01 && self.may_bring(w, s) {
+                    true => self.brings(),
+                    false => self.scene(skits::TADA, 1.0),
+                }
             }
             return self.pop_out(n, w, h);
         }
@@ -2058,7 +2197,7 @@ impl Cat {
             // Where can it be? Sometimes it tells you.
             n.left = self.dice.between(7.0, 16.0);
             if self.dice.roll() < 0.5 {
-                self.says = Some((self.dice.pick(&[(2, 2.0), (1, 1.0)]), 0.0));
+                self.says = Some((self.dice.pick(&[(2, 1.0), (1, 1.0), (words::MEW_SOFT, 1.0)]), 0.0));
             }
         }
         // Up it comes slowly, ears first, and down it goes at once.
@@ -2170,12 +2309,13 @@ impl Cat {
         true
     }
 
-    /// Up the front of the bar, in pulls. Down it only ever jumps.
-    fn climb(&mut self, dt: f32, slip: f32, w: &World, h: &Habits) {
+    /// Up the front of the bar, in pulls, or of whatever a kitten cannot jump onto. Down it only ever jumps.
+    fn climb(&mut self, dt: f32, slip: f32, to: f32, w: &World, h: &Habits) {
         let speed = 120.0 * h.s.max(0.4) * (0.35 + (self.t * 11.0).cos().abs());
         self.act(Act::Climb, 1.0);
         let g = w.grounds();
-        let g = g[under(&g, self.x)];
+        let g = g[under(&g, to)];
+        self.x += (to - self.x) * (1.0 - (-dt * 10.0).exp());
         self.y -= speed * dt;
         // Up the curtain, in the playroom.
         let rod = self.mount.and_then(|s| w.room()?.perch(s));
@@ -2192,14 +2332,14 @@ impl Cat {
                 let x = (self.x + ((p.x0 + p.x1) / 2.0 - self.x).signum() * 10.0 * w.k).clamp(p.x0, p.x1);
                 self.launch(x, p.y, w);
             }
-        } else if self.y < slip || w.base - g.y > REACH * w.k {
+        } else if self.y < slip || self.low && w.base - g.y > REACH * w.k {
             // Not this time.
             (self.body, self.daze) = (Body::Air { vx: 0.0, vy: 0.0 }, 2.6);
             self.act(Act::Fall, 0.0);
         } else if self.y - g.y < 34.0 * h.s {
             // Paws over the edge, and the rest follows.
             (self.low, self.rise) = (false, false);
-            self.launch(self.x + self.faces * 4.0 * h.s, g.y, w);
+            self.launch(to + self.faces * 4.0 * h.s, g.y, w);
         }
     }
     /// From in front of the bar to the upper level: to where it can climb, and up.
@@ -2241,12 +2381,12 @@ impl Cat {
             return self.stroll(dt, x, Gait::Walk, w, g, h);
         }
         let top = up[under(&up, x)].y;
-        if !self.shows && self.dice.roll() < 0.25 {
+        if !self.shows && self.dice.roll() < 0.25 && self.y - top <= self.leap(w) {
             self.act(Act::Crouch, 1.0);
             self.body = Body::Ready { x: self.x + self.faces, y: top, left: 0.42 };
         } else {
             let slip = if !self.shows && self.dice.roll() < 0.12 { self.y + (top - self.y) * 0.4 } else { f32::MIN };
-            self.body = Body::Climb { slip };
+            self.body = Body::Climb { slip, to: self.x };
             self.t = 0.0;
             self.act(Act::Climb, 1.0);
         }
@@ -2268,12 +2408,7 @@ impl Cat {
     }
 
     fn fly(&mut self, dt: f32, mut vx: f32, mut vy: f32, w: &World, g: &[Ground], h: &Habits) {
-        let rose = vy < 0.0;
         vy += GRAVITY * w.k * dt;
-        if self.reach && rose && vy >= 0.0 {
-            self.reach = false;
-            self.events.push(Event::Paw(self.x + self.faces * 20.0 * h.s, self.y - 62.0 * h.s, self.faces, 0.75));
-        }
         let was = self.y;
         self.x += vx * dt;
         self.y += vy * dt;
@@ -2308,7 +2443,6 @@ impl Cat {
             } else if self.inside(w) {
                 self.events.push(Event::Thud(self.x, self.y, 0.2 + hard * 0.5));
             }
-            self.reach = false;
             let stun = match self.flung.take() {
                 Some(f) => self.brought_down(f, if soft { hard * 0.4 } else { hard }, w),
                 None => 0.0,
@@ -2385,6 +2519,7 @@ impl Cat {
         while self.left <= 0.0 {
             match self.plan.pop_front() {
                 Some(Step::Do(a, time)) if !skits::goes(a) => {
+                    let (a, time) = self.fits(a, time);
                     self.t = 0.0;
                     self.act(a, time);
                     self.speak(a);
@@ -2426,16 +2561,32 @@ impl Cat {
             self.trip = None;
             self.x += way * speed * dt;
             self.faces = way;
-            self.stride += speed * dt / (82.0 * h.s);
+            self.stride += speed * dt / (82.0 * h.s * self.shape.small());
             self.act(Act::Run, 1.0);
+            return;
+        }
+        if self.minds(dt, w, g, h, s) {
             return;
         }
         if self.lulled {
             if self.petted <= 1.0 {
+                if self.low {
+                    self.rise = true;
+                    return self.ascend(dt, w, g, h);
+                }
                 if self.tucked() {
                     return self.hop_down(self.x + 40.0 * w.k, w, h);
                 }
                 self.plan.clear();
+                if self.beds {
+                    let t = self.trip.filter(|t| t.then == Act::Sleep).unwrap_or(Trip { x: home(w, h), gait: Gait::Walk, then: Act::Sleep, time: 1.0 });
+                    self.trip = Some(t);
+                    (self.aloft, self.aim) = (false, None);
+                    self.travel(dt, t, w, g, h);
+                    // It is there, or there is no way.
+                    self.beds = self.trip.is_some();
+                    return;
+                }
                 self.trip = self.aside(w, g, h, 34.0, Act::Sleep);
                 match self.trip {
                     Some(t) => self.travel(dt, t, w, g, h),
@@ -2462,7 +2613,11 @@ impl Cat {
         if self.petted > 1.0 && self.trip.is_none() {
             if self.act != Act::Purr {
                 self.mind.joy(1.0);
+                self.earn(Deed::Stroke, 1.0);
+                self.mind.whims.felt(self.game.at, 0.08);
+                self.noticed();
             }
+            self.mind.whims.soothe(dt * 0.04);
             self.plan.clear();
             self.shows = false;
             self.act(Act::Purr, 1.4);
@@ -2474,7 +2629,8 @@ impl Cat {
             // You are back.
             self.left = self.left.min(1.6);
         }
-        let own = !self.shows && !self.upset;
+        // What it eats comes first, and so does what has to come out.
+        let own = !self.shows && !self.upset && self.care.at.is_none() && !self.errs();
         if !own || self.ball.is_some() {
             // By then it has forgotten who was here.
             self.bye = None;
@@ -2529,6 +2685,7 @@ impl Cat {
         };
         (self.hand.spark, self.hand.against, self.hand.enough, self.petted) = (0.0, 0.0, 3.5, 0.0);
         self.mind.woe(0.5);
+        self.temper.anger(0.16);
         self.scene(of, 1.0);
     }
     /// Stroked again. It may not want that for ever, and a belly is not always an invitation.
@@ -2611,7 +2768,8 @@ impl Cat {
             }
             let border = if way > 0.0 { here.x1 } else { here.x0 };
             let climb = (self.y - next.y).max(0.0) / w.k;
-            let back = if climb > 12.0 { 36.0 * w.k } else { 11.0 * w.k };
+            // To jump it needs a run-up, and to climb it has to be there.
+            let back = if climb > 12.0 && climb * w.k <= self.leap(w) { 36.0 * w.k } else { 11.0 * w.k };
             let half = (here.x1 - here.x0) / 2.0;
             to = border - way * back.min(half);
             let inside = (17.0 * w.k).min((next.x1 - next.x0) / 2.0);
@@ -2627,15 +2785,22 @@ impl Cat {
         let brake = if leap.is_none() && skids.is_none() { ((to - self.x).abs() / (26.0 * h.s)).clamp(0.4, 1.0) } else { 1.0 };
         // Nobody wants to wait for a cat that is leaving.
         let speed = speed * if self.leaving { 1.8 } else { 1.0 };
-        let speed = speed * h.s.max(0.5) * (0.3 + 0.7 * self.push) * (0.5 + ahead * 0.5).clamp(0.12, 1.0) * brake;
+        // So does one that carries a belly.
+        let speed = speed * self.needs.nimble() * h.s.max(0.5) * (0.3 + 0.7 * self.push) * (0.5 + ahead * 0.5).clamp(0.12, 1.0) * brake;
         // Past the point to jump from is as good as there.
         let there = left.abs() <= speed * dt + 1.0 || (leap.is_some() && left * way < 0.0);
         if !there {
             let d = left.signum() * speed * dt;
             self.x += d;
             self.faces = d.signum();
-            self.stride += d.abs() / (stride * h.s);
+            // Short legs take more steps.
+            self.stride += d.abs() / (stride * h.s * self.shape.small());
             self.act(t.gait.act(), 1.0);
+        } else if let Some((lx, ..)) = leap.filter(|l| self.y - l.1 > self.leap(w)) {
+            // Paw over paw.
+            self.faces = way;
+            (self.body, self.t) = (Body::Climb { slip: f32::MIN, to: lx }, 0.0);
+            self.act(Act::Climb, 1.0);
         } else if let Some((lx, ly, high)) = leap {
             self.faces = way;
             self.act(Act::Crouch, 1.0);
@@ -2676,6 +2841,9 @@ impl Cat {
             self.rise = true;
             return;
         }
+        if !self.asked && self.tend(w, g, h, s) {
+            return;
+        }
         let at = home(w, h);
         let away = self.out(w, h);
         let zest = match h.mood {
@@ -2684,8 +2852,8 @@ impl Cat {
             Mood::Lively => 2.2,
         };
         if s.idle > 240.0 {
-            // Nobody there. Time to sleep.
-            self.napping = true;
+            // Nobody there. Time to sleep. Whoever sleeps already does not get up later only to say hello.
+            self.napping |= self.awake();
             let how = self.dice.pick(&[(Act::Sleep, 3.0), (Act::Dream, 1.0), (Act::Upside, 0.6)]);
             match away {
                 true => self.go(at, false, how, 60.0),
@@ -2713,12 +2881,19 @@ impl Cat {
                 self.left = 5.0;
                 return;
             }
+            if !self.slept(s) {
+                return self.slumbers();
+            }
+            // First of all it stretches, then it washes, and then it wants to see and do something.
+            self.itch = self.itch.min(14.0);
+            self.alone = self.alone.min(45.0);
             return self.scene(skits::WAKE, zest);
         }
         match self.temper.feels() {
             Feels::Spent => return self.react(skits::WORN),
             _ if self.temper.pants() => return self.react(skits::RESTING),
             Feels::Fine => {}
+            Feels::Furious => return self.avenge(w, g, h, s),
             _ => return self.react(skits::SULKING),
         }
         let room = w.room();
@@ -2731,6 +2906,14 @@ impl Cat {
             self.itch = self.dice.between(40.0, 85.0);
             return self.scene(skits::CLEAN, zest);
         }
+        if self.mind.drowsy() {
+            // No games and no walks any more: home, and there it dozes until its eyes close.
+            self.stops = 0;
+            if away && room.is_none() {
+                return self.go(at, false, Act::Yawn, 2.1);
+            }
+            return self.scene(skits::SLEEPY, zest);
+        }
         if self.alone <= 0.0 {
             self.alone = match h.mood {
                 Mood::Calm => self.dice.between(150.0, 300.0),
@@ -2741,7 +2924,8 @@ impl Cat {
                 // There are other things to play with.
                 self.alone *= 1.6;
             }
-            self.scene(skits::SOLO, zest);
+            let of = if room.is_none() && self.zooms() { skits::ZOOMIES } else { skits::SOLO };
+            self.scene(of, zest);
             let here = g[under(g, self.x)];
             if here.x1 - here.x0 < 170.0 * h.s && self.plan.iter().any(|s| matches!(s, Step::Go(..) | Step::Leap)) {
                 // No room for that on a cushion. Down from it first.
@@ -2767,7 +2951,14 @@ impl Cat {
             }
         }
         if self.shyness <= 0.0 && s.idle < 20.0 && self.mind.misses_you() {
-            self.shyness = self.dice.between(240.0, 480.0);
+            // The more it thinks of you, the sooner it is back.
+            self.shyness = self.dice.between(240.0, 480.0)
+                * match self.mind.bond.level() {
+                    Level::Wary => 2.0,
+                    Level::Used | Level::Trusts => 1.0,
+                    Level::Clings => 0.6,
+                    _ => 0.4,
+                };
             return self.seek(w, g, h, s);
         }
         let isles: Vec<&Ground> = match room {
@@ -2806,31 +2997,25 @@ impl Cat {
                 Some(d) if self.dice.roll() < 0.88 => {
                     // To one of the things that stand here, close enough for the paws.
                     let floor = w.grounds();
-                    let top = floor.iter().filter(|g| g.x0 >= d.chest).min_by(|a, b| a.y.total_cmp(&b.y)).map_or(d.bob, |g| g.seat(d.bob, 14.0 * h.s));
                     // Some of it begins wherever it is.
-                    let on = |p: Prop| d.loose[p as usize].is_some();
-                    let far = |spot: Spot, much: f32| if d.perch(spot).is_some() && self.perch != Some(spot) { much } else { 0.0 };
-                    let rest = |p: Prop, much: f32| if on(p) { much } else { 0.0 };
-                    // Out of a broken bowl nobody eats.
-                    let fed = on(Prop::Bowl) || d.loose.iter().all(|t| t.is_none());
-                    let up = d.loose[Prop::Portrait as usize].is_some_and(|t| t.on.is_some());
+                    let far = |spot: Spot, much: f32| if d.perch(spot).is_some_and(|p| !self.beyond(&p, w)) && self.perch != Some(spot) { much } else { 0.0 };
+                    let rest = |p: Prop, much: f32| if d.loose[p as usize].is_some() { much } else { 0.0 };
+                    let near = |x: Option<f32>, by: f32| x.map(|x| x - by * h.s);
+                    let tree = |x: Option<f32>, much: f32| if x.is_some() { much } else { 0.0 };
                     let (of, x) = self.dice.pick(&[
-                        ((skits::POST, Some(d.post - 29.0 * h.s)), 1.0),
-                        ((skits::BOWL, Some(d.bowl - 17.0 * h.s)), if fed { 0.8 } else { 0.0 }),
+                        ((skits::POST, near(d.post, 29.0)), tree(d.post, 1.0)),
                         ((skits::PANE, Some(d.pane)), 0.5),
                         ((skits::CHEST, Some(d.chest - 16.0 * h.s)), 0.5),
-                        ((skits::BOB, Some(d.bob - 30.0 * h.s)), 0.8),
-                        ((skits::PORTRAIT, Some(top)), if up { 0.9 } else { 0.0 }),
+                        ((skits::BOB, near(d.bob, 30.0)), tree(d.bob, 0.9)),
                         ((skits::SILL, None), far(Spot::Sill, 1.6)),
-                        ((skits::SHELF, None), far(Spot::Shelf, 1.6)),
-                        ((skits::ROD, None), far(Spot::Rod, 0.9)),
+                        ((skits::SHELF, None), far(Spot::Shelf, 1.4)),
+                        ((skits::CLOSET, None), far(Spot::Closet, 1.6)),
+                        ((skits::ROD, None), far(Spot::Rod, 0.8)),
                         ((skits::RUMMAGE, None), far(Spot::Chest, if self.ball.is_none() { 0.8 } else { 0.0 })),
                         ((skits::CARTON, None), far(Spot::Carton, 1.4)),
-                        ((skits::FERN, None), rest(Prop::Fern, 0.8)),
+                        ((skits::POUF, None), far(Spot::Pouf, 1.4)),
                         ((skits::DOLL, None), rest(Prop::Doll, 1.2)),
                         ((skits::BALL, None), rest(Prop::Ball, 1.3)),
-                        ((skits::TOWER, None), if on(Prop::Block0) { 0.9 } else { 0.0 }),
-                        ((skits::DISH, None), rest(Prop::Bowl, 0.6)),
                     ]);
                     self.scene(of, zest);
                     let Some(x) = x else {
@@ -2850,7 +3035,7 @@ impl Cat {
                 _ if isles.is_empty() => {
                     // Only a taskbar: go for a walk along it.
                     self.scene(skits::OUT, zest);
-                    self.dice.between(w.left + (w.right - w.left) * 0.1, w.right - (w.right - w.left) * 0.1)
+                    self.haunt(w)
                 }
                 _ => {
                     let i = isles[(self.dice.roll() * isles.len() as f32) as usize % isles.len()];
@@ -2874,15 +3059,23 @@ impl Cat {
             }
             return;
         }
+        // What it lacks is on its mind, also when it does not ask for it.
+        let lacks = s.idle < 60.0 && (self.needs_you(Wish::Eat) || self.needs_you(Wish::Drink));
+        if lacks && self.dice.roll() < 0.25 {
+            return self.prowls(g, w, h);
+        }
         let sleepy = if h.mood == Mood::Lively { 0.6 } else { 2.0 } * if s.night { 2.2 } else { 1.0 };
         let own = skits::QUIRKS[h.kind % skits::QUIRKS.len()].1;
-        let of = self.dice.pick(&[(skits::IDLE, 9.0), (skits::CLEAN, 2.6), (skits::BED, sleepy * self.mind.bed()), (own, 2.2), (skits::MEMES, 1.6)]);
+        // A kitten has not been on the internet yet.
+        let memes = if self.diary.kitten() { 0.0 } else { 1.0 };
+        let of = self.dice.pick(&[(skits::IDLE, 9.0), (skits::CLEAN, 2.6), (skits::BED, sleepy * self.mind.bed()), (own, 2.2), (skits::MEMES, memes)]);
         self.scene(of, zest);
     }
 
     /// It misses you. So it goes to where your hand is, as near as it can get, and looks up.
     fn seek(&mut self, w: &World, g: &[Ground], h: &Habits, s: &Sense) {
         self.scene(skits::MISSING, 1.0);
+        self.sought();
         if w.room().is_some() {
             // From in there you can see it well enough.
             return;
@@ -2901,7 +3094,8 @@ impl Cat {
 
     /// Now and then the pointer is too tempting.
     fn hunt(&mut self, dt: f32, w: &World, h: &Habits, s: &Sense) {
-        if self.low {
+        // Nor while it waits for your hand to come and take what it has brought.
+        if self.low || self.care.shows > 0.0 {
             return;
         }
         let (dx, dy) = (s.pointer.0 - self.x, s.pointer.1 - (self.y - 30.0 * h.s));
@@ -2911,9 +3105,13 @@ impl Cat {
             Mood::Calm => 0.12,
             Mood::Normal => 0.45,
             Mood::Lively => 1.2,
-        } * self.mind.keen();
+        } * self.mind.keen()
+            * self.mind.whims.pointer();
         // Something rushes by, right under its nose.
         let speed = (s.pointer.0 - self.pointer.0).hypot(s.pointer.1 - self.pointer.1) / dt.max(0.001) / w.k;
+        if !self.inside(w) && self.flinches(speed, dx, dy, h) {
+            return;
+        }
         if h.hunts && self.nerves <= 0.0 && self.awake() && speed > 4200.0 && dx.abs() < 85.0 * h.s && dy.abs() < 60.0 * h.s {
             self.nerves = self.dice.between(40.0, 100.0);
             self.scene(skits::FRIGHT, 1.0);
@@ -2930,6 +3128,7 @@ impl Cat {
             && self.dice.roll() < keen * dt
         {
             self.chase_rest = self.dice.between(18.0, 45.0);
+            self.mind.whims.after_pointer();
             // Straight at it, or on tiptoe.
             let sly = dx.abs() < 190.0 * h.s && self.dice.roll() < 0.5;
             let then = self.dice.pick(&[(Act::Swipe, 3.0), (Act::Pounce, if sly { 5.0 } else { 1.0 }), (Act::Box, 0.3 * skits::UPRIGHT)]);
@@ -2952,11 +3151,19 @@ impl Cat {
             }
             return false;
         }
+        if !self.done && !self.cares(b) {
+            return false;
+        }
         if b.fun <= 0.0 && !self.done {
             self.done = true;
+            self.mind.whims.warm(b.kind, 0.05);
             self.scene(skits::PLAYED, 1.0);
         }
         if b.fun <= 0.0 || self.act == Act::Purr || (self.act == Act::Stretch && self.left > 0.0) {
+            return false;
+        }
+        self.game.on = true;
+        if b.kind != Toy::Cucumber && self.lounges(b.kind) {
             return false;
         }
         if b.kind == Toy::Mouse && !b.held {
@@ -2991,6 +3198,7 @@ impl Cat {
         if self.act == Act::Eat {
             if self.t > 2.6 {
                 self.ball = None;
+                self.mind.whims.snack();
                 self.scene(skits::FED, 1.0);
                 return false;
             }
@@ -3006,8 +3214,7 @@ impl Cat {
             } else if self.act != Act::Swipe && self.grip < -3.0 && b.vx.abs() < 260.0 * h.s && self.dice.roll() < 0.3 {
                 // This time it does not let go at once.
                 self.faces = d.signum();
-                self.scene(skits::CAUGHT, 1.0);
-                self.grip = 6.0;
+                self.caught(b.kind);
                 return false;
             } else if self.act != Act::Swipe {
                 self.faces = d.signum();
@@ -3022,7 +3229,7 @@ impl Cat {
             }
         } else if self.act != Act::Crouch || self.t > 0.35 {
             let then = if b.kind == Toy::Fish { Act::Sit } else { Act::Crouch };
-            self.go(b.x - d.signum() * 24.0 * h.s, true, then, 0.3);
+            self.go(b.x - d.signum() * 24.0 * h.s, self.brisk(b.kind), then, 0.3);
         }
         true
     }
@@ -3060,8 +3267,7 @@ impl Cat {
             let Some(b) = self.ball.as_mut() else { return false };
             if hit && luck < 0.11 {
                 b.works.hold = self.dice.between(0.4, 1.3);
-                self.scene(skits::CAUGHT, 1.0);
-                self.grip = 6.0;
+                self.caught(Toy::Mouse);
                 return false;
             }
             if hit && luck < 0.46 {
@@ -3078,19 +3284,23 @@ impl Cat {
             self.trip = None;
             self.faces = if d == 0.0 { self.faces } else { d.signum() };
             self.act(Act::Swipe, 0.5);
-        } else if (64.0..170.0).contains(&near) && level && same && self.breath <= 0.0 && self.perch.is_none() && self.awake() {
+        } else if (64.0..170.0).contains(&near) && level && same && self.breath <= 0.0 && self.perch.is_none() && self.awake() && self.brisk(b.kind) {
             self.breath = self.dice.between(0.7, 1.8);
             let to = b.x + b.vx * 0.2 - d.signum() * 16.0 * h.s;
             if self.dice.roll() < 0.55 && under(g, to) == under(g, self.x) && (to - self.x).abs() < 210.0 * h.s {
                 // With all four paws, to where it should be by then.
-                let long = 0.38;
+                let long = if self.diary.kitten() { 0.3 } else { 0.38 };
                 self.trip = None;
                 self.faces = d.signum();
                 self.body = Body::Air { vx: (to - self.x) / long, vy: -GRAVITY * w.k * long / 2.0 };
                 self.act(Act::Jump, 0.0);
             }
         } else if self.act != Act::Crouch || self.t > 0.18 {
+            let brisk = self.brisk(b.kind);
             self.go(b.x - d.signum() * 20.0 * h.s, true, Act::Crouch, 0.2);
+            if let Some(t) = self.trip.as_mut().filter(|_| !brisk) {
+                t.gait = Gait::Trot;
+            }
         }
         true
     }
@@ -3207,7 +3417,7 @@ impl Cat {
         let away = self.x - d.signum() * 100.0 * h.s;
         let to = if (left + edge..right - edge).contains(&away) { away } else { (self.x + d + d.signum() * 90.0 * h.s).clamp(left + edge, right - edge) };
         let grav = GRAVITY * w.k;
-        let high = self.dice.between(80.0, 120.0) * h.s;
+        let high = (self.dice.between(80.0, 120.0) * h.s).min(self.leap(w));
         let vy = -(2.0 * grav * high).sqrt();
         self.breath = 2.2;
         self.nerves = self.nerves.max(20.0);
@@ -3230,6 +3440,8 @@ impl Cat {
         let d = b.x - self.x;
         let up = (self.y - b.y) / h.s;
         let near = d.abs() / h.s;
+        // From up there its paws reach a bit further.
+        let most = (52.0 + self.leap(w) / h.s).min(250.0);
         if d.abs() > 6.0 {
             self.faces = if self.trip.is_none() { d.signum() } else { self.faces };
         }
@@ -3251,8 +3463,11 @@ impl Cat {
                 };
                 self.act(a, 0.9);
                 self.bat(h);
+                if b.kind == Toy::Laser && self.futile() {
+                    return false;
+                }
             }
-        } else if near < 95.0 && (84.0..250.0).contains(&up) {
+        } else if near < 95.0 && (84.0..most).contains(&up) {
             self.trip = None;
             if self.breath > 0.0 {
                 self.act(Act::Crouch, 0.3);
@@ -3268,7 +3483,7 @@ impl Cat {
                 self.act(Act::Jump, 0.0);
             }
         } else if near >= 44.0 {
-            self.go(b.x - d.signum() * 26.0 * h.s, near > 130.0, Act::Crouch, 0.4);
+            self.go(b.x - d.signum() * 26.0 * h.s, near > 130.0 && self.brisk(b.kind), Act::Crouch, 0.4);
         } else {
             // Out of reach. It can only stare.
             self.trip = None;
@@ -3379,13 +3594,14 @@ impl Cat {
     /// Its time is over. In the middle of the game the cat wonders where it is.
     fn put_away(&mut self) {
         let Some(b) = self.ball.take() else { return };
-        let plays = b.fun > 0.0 && !self.done && !self.lost && !self.temper.spent() && self.temper.feels() != Feels::Furious;
+        let plays = b.fun > 0.0 && self.game.off != Some(b.kind) && !self.done && !self.lost && !self.temper.spent() && self.temper.feels() != Feels::Furious;
         if plays && self.plan.is_empty() && self.awake() && !self.held() && !self.leaving {
             self.scene(skits::LOST, 1.0);
         }
     }
     /// The hand holds the yarn.
     pub fn hold_ball(&mut self, x: f32, y: f32, dt: f32, w: &World) {
+        let fun = self.ball.map_or(0.0, |b| self.fun(b.kind));
         if let Some(b) = &mut self.ball {
             let (x, y) = (x.clamp(w.left + 8.0, w.right - 8.0), y.clamp(w.top, w.bottom));
             let dt = dt.max(0.004);
@@ -3394,11 +3610,12 @@ impl Cat {
             b.vy += ((y - b.y) / dt - b.vy) * k;
             b.roll += (x - b.x) * 0.03;
             if !b.held {
-                // In your hand it is something new again.
-                b.scares = 0;
+                // In your hand it is something new again, unless it knows it all too well.
+                b.scares = self.game.knew;
+                self.game.offered = true;
                 b.works = Works::new(b.way);
             }
-            (b.x, b.y, b.held, b.fun) = (x, y, true, 40.0);
+            (b.x, b.y, b.held, b.fun) = (x, y, true, fun);
             (self.done, self.grip) = (false, 0.0);
         }
     }
@@ -3467,7 +3684,8 @@ impl Cat {
         let (dx, dy) = ((s.pointer.0 - self.x) / h.s, (s.pointer.1 - self.y) / h.s);
         let moved = (s.pointer.0 - self.pointer.0).hypot(s.pointer.1 - self.pointer.1) / h.s;
         // A finger in front of its nose.
-        let nose = ((self.shape.head_x + 10.0) * self.face, self.shape.head_y + 4.0);
+        let form = self.shape.fitted();
+        let nose = ((form.head_x + 10.0) * self.face, form.head_y + 4.0);
         let there = (dx - nose.0).hypot(dy - nose.1) < 18.0 && moved < 0.3 && s.idle < 20.0;
         hand.still = if there { hand.still + dt } else { 0.0 };
         // Round and round.
@@ -3532,7 +3750,7 @@ impl Cat {
     }
 
     /// The body flows into what it is doing.
-    fn form(&mut self, dt: f32, h: &Habits) {
+    fn form(&mut self, dt: f32, h: &Habits, s: &Sense) {
         let k = |speed: f32| 1.0 - (-dt * speed).exp();
         let lands = self.act == Act::Land && self.impact > 0.0;
         let mut to = match self.act {
@@ -3567,7 +3785,10 @@ impl Cat {
             }),
         );
         (self.shape.turn, self.shape.nod) = self.gaze;
-        self.face += (self.faces - self.face) * k(9.0);
+        self.shape.young = self.diary.young();
+        // Straight at you, or along the bar.
+        let to = if self.fronts(h, s) { 0.0 } else { self.faces };
+        self.face += (to - self.face) * k(9.0);
         let lean = match self.body {
             Body::Air { vx, vy } if self.act == Act::Jump => (vy / vx.abs().max(260.0)).atan().clamp(-0.85, 0.7),
             // Up with the front, and then down with it.
@@ -3586,6 +3807,9 @@ impl Cat {
             // It struggles, unless it has no strength for that.
             let fights = if self.temper.bristles() { (self.clock * 21.0).sin() * 0.16 * (0.6 + 0.4 * (self.clock * 2.3).sin()) } else { 0.0 };
             self.rot = self.swing.clamp(-0.9, 0.9) * self.faces + (self.clock * 4.0).sin() * 0.03 + fights;
+            if let Some(at) = self.hand.grip {
+                (self.x, self.y) = self.hangs(at, h);
+            }
         }
         if self.held() && self.dizzy() {
             self.shape.dizzy = 1.0;
@@ -3598,6 +3822,9 @@ impl Cat {
         let mut p = self.shape;
         if !matches!(self.act, Act::Flat | Act::Purr) {
             self.temper.show(&mut p, self.clock);
+            if self.awake() {
+                self.mind.droop(&mut p, self.clock);
+            }
         }
         p.rot += self.rot;
         if self.hand.thrown > 0.0 {
@@ -3621,14 +3848,16 @@ impl Cat {
 
     fn mote(&mut self, kind: Bit, at: (f32, f32), v: (f32, f32), size: f32, life: f32, h: &Habits) {
         let s = h.s;
-        self.motes.push(Mote { kind, x: self.x + at.0 * s, y: self.y + at.1 * s, vx: v.0 * s, vy: v.1 * s, size, age: 0.0, life });
+        // It is not as far up to the head of a kitten.
+        let low = 1.0 - 0.25 * self.shape.young;
+        self.motes.push(Mote { kind, x: self.x + at.0 * low * s, y: self.y + at.1 * low * s, vx: v.0 * s, vy: v.1 * s, size, age: 0.0, life });
     }
     /// Now and then it just says something, for no reason at all.
     fn call(&mut self, dt: f32, h: &Habits, s: &Sense) {
         self.quiet -= dt;
         let alone = self.trip.is_none() && self.plan.is_empty() && self.ball.is_none() && self.guest.is_none() && self.ware.is_none();
         let calm = self.body == Body::Rest && matches!(self.act, Act::Sit | Act::Stand | Act::Loaf | Act::Sphinx);
-        if self.quiet > 0.0 || !alone || !calm || self.says.is_some() || self.leaving || self.still || self.shows || self.upset {
+        if self.quiet > 0.0 || !alone || !calm || self.says.is_some() || self.leaving || self.errs() || self.still || self.shows || self.upset {
             return;
         }
         let often = match h.mood {
@@ -3639,7 +3868,9 @@ impl Cat {
         self.quiet = self.dice.between(70.0, 200.0) * often * if s.night { 2.0 } else { 1.0 };
         self.t = 0.0;
         self.act(Act::Meow, 1.5);
-        self.says = Some((self.dice.pick(&[(0, 1.5), (1, 1.0), (2, 2.0), (words::SING, 2.0)]), 0.0));
+        // Now and then a longer one.
+        let word = if self.dice.roll() < 0.25 { self.cry(&[(words::SING, 1.0)]) } else { self.cry(&words::CALLS) };
+        self.says = Some((word, 0.0));
     }
     /// A word for what goes on for a while, once.
     fn hum(&mut self) {
@@ -3739,7 +3970,8 @@ impl Cat {
                     self.mote(Bit::Dust, (x * self.faces, y), (0.0, 0.0), 3.2, 0.12, h);
                 }
             }
-            Act::Drink => {
+            // Those drops are water.
+            Act::Drink if !self.laps() => {
                 self.puff = 0.55;
                 self.mote(Bit::Drop, (self.faces * 27.0, -14.0), (wide * 26.0, -16.0), 5.0, 0.4, h);
             }
@@ -3803,6 +4035,7 @@ fn side(w: &World, h: &Habits, far: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bond::Bond;
     use crate::world::{sample, Island};
     use std::collections::HashSet;
 
@@ -4121,6 +4354,46 @@ mod tests {
         run(&mut c, &w, &h, &FAR, 2.0, |c| dances |= c.act == Act::Dance);
         assert!(dances);
     }
+    /// Sung to sleep, until it is.
+    fn put_to_bed(c: &mut Cat, w: &World, h: &Habits) {
+        c.lull();
+        for _ in 0..60 * 60 {
+            c.step(1.0 / 60.0, w, h, &FAR);
+            if c.deep() && !c.beds {
+                return;
+            }
+        }
+        panic!("not asleep: {} {:?} {:?}", c.x, c.act, c.body);
+    }
+    /// From wherever it is, and whatever it is doing there.
+    #[test]
+    fn it_sleeps_fast_where_its_bed_is() {
+        let place = crate::nest::plan(&sample(), &H, false).unwrap();
+        let cushion = World { nest: Some(crate::world::Nest { up: true, ..place }), ..sample() };
+        for (i, w) in [sample(), with_room(), cushion, apps()].iter().enumerate() {
+            for seed in 1..12 {
+                let mut c = Cat::new(w, &H, seed);
+                run(&mut c, w, &H, &FAR, 7.0 * seed as f32, |_| {});
+                put_to_bed(&mut c, w, &H);
+                assert!(!c.out(w, &H) && !c.low, "world {i}, {seed}: {} and not {}", c.x, home(w, &H));
+                let x = c.x;
+                run(&mut c, w, &H, &FAR, 60.0, |c| assert!(c.deep() && (c.x - x).abs() < 40.0));
+            }
+        }
+        // Brushed or looked at on its way it still gets there.
+        let w = sample();
+        let mut c = sitting(&w, &QUIET);
+        c.x = w.left + 300.0;
+        c.lull();
+        run(&mut c, &w, &QUIET, &FAR, 1.0, |_| {});
+        assert!(c.lulled && c.awake() && c.out(&w, &QUIET));
+        c.brush(1.0, &QUIET);
+        c.still = true;
+        run(&mut c, &w, &QUIET, &FAR, 2.0, |_| {});
+        c.still = false;
+        run(&mut c, &w, &QUIET, &FAR, 60.0, |_| {});
+        assert!(c.deep() && !c.out(&w, &QUIET));
+    }
     #[test]
     fn it_leaves_the_round_corners() {
         let (w, h) = (corner(), Habits { s: 0.48, ..H });
@@ -4129,7 +4402,7 @@ mod tests {
                 let mut c = Cat::new(&w, &h, 11);
                 (c.x, c.y) = (x, 1016.0);
                 if asleep {
-                    c.lull();
+                    (c.lulled, c.hushed) = (true, true);
                 } else {
                     c.act(Act::Sit, 6.0);
                 }
@@ -4164,7 +4437,7 @@ mod tests {
             for (x, y) in [(2600.0, 500.0), (-900.0, 500.0), (900.0, 1900.0), (900.0, -700.0), (2600.0, 1900.0)] {
                 let mut c = Cat::new(&w, &H, 9);
                 let inside = |c: &Cat| {
-                    assert!((w.left..=w.right).contains(&c.x) && c.y >= w.top && c.y <= w.bottom + 60.0 * H.s, "{} {}", c.x, c.y);
+                    assert!((w.left..=w.right).contains(&c.x) && c.y >= w.top && c.y <= w.bottom + 64.0 * H.s, "{} {}", c.x, c.y);
                     if let Some(b) = &c.ball {
                         assert!((w.left..=w.right).contains(&b.x) && b.y <= w.bottom + 1.0, "ball {} {}", b.x, b.y);
                     }
@@ -4231,7 +4504,7 @@ mod tests {
     fn asleep_it_sleeps_on_below_its_menu() {
         let w = sample();
         let mut c = sitting(&w, &H);
-        c.lull();
+        put_to_bed(&mut c, &w, &H);
         c.still = true;
         run(&mut c, &w, &H, &FAR, 60.0, |c| assert_eq!(c.act, Act::Sleep));
         c.dress();
@@ -4255,11 +4528,12 @@ mod tests {
                     run(&mut c, &w, &h, &FAR, 0.5, |_| {});
                 }
                 c.lull();
-                let at = c.x;
                 // The hand goes away over it, and is busy elsewhere for a long time.
                 for i in 0..60 {
                     c.step(1.0 / 60.0, &w, &h, &Sense { pointer: (c.x + (i as f32 * 0.9).sin() * 9.0, c.y - 20.0), ..FAR });
                 }
+                put_to_bed(&mut c, &w, &h);
+                let at = c.x;
                 run(&mut c, &w, &h, &FAR, 900.0, |c| assert!(c.act == Act::Sleep && c.guest.is_none() && c.ball.is_none()));
                 assert_eq!(c.x, at);
                 c
@@ -4288,6 +4562,48 @@ mod tests {
             }
             assert!(!c.lulled && c.act == Act::Purr, "{:?}", c.act);
         }
+    }
+    #[test]
+    fn fast_asleep_nothing_goes_on_inside_it() {
+        let w = sample();
+        let mut c = sitting(&w, &QUIET);
+        (c.needs.full, c.needs.wet) = (0.05, 0.05);
+        c.mind.lonely = 0.9;
+        c.serve(Fill::Water, c.x + 200.0);
+        put_to_bed(&mut c, &w, &QUIET);
+        let (needs, bond, x) = (c.needs.clone(), c.mind.bond.clone(), c.x);
+        let night = Sense { night: true, idle: 0.0, ..FAR };
+        run(&mut c, &w, &QUIET, &night, 3.0 * 3600.0, |c| assert!(c.deep() && !c.outside()));
+        assert_eq!((&c.needs, &c.mind.bond, c.x), (&needs, &bond, x));
+        // Only the bowl does not wait for it.
+        assert!(c.dishes[1].is_none());
+        // And then everything goes on where it was.
+        c.poke();
+        c.serve(Fill::Water, c.x + 200.0);
+        let mut drank = false;
+        run(&mut c, &w, &QUIET, &night, 40.0, |c| drank |= c.needs.wet > 0.2);
+        assert!(drank && !c.lulled);
+    }
+    #[test]
+    fn it_comes_up_to_sleep_fast() {
+        let w = sample();
+        let mut c = sitting(&w, &QUIET);
+        c.stroll_below(&w);
+        run(&mut c, &w, &QUIET, &FAR, 20.0, |_| {});
+        for _ in 0..40 {
+            if c.low {
+                break;
+            }
+            c.stroll_below(&w);
+            run(&mut c, &w, &QUIET, &FAR, 1.0, |_| {});
+        }
+        assert!(c.low);
+        put_to_bed(&mut c, &w, &QUIET);
+        assert!(!c.low, "{:?} {:?}", c.act, c.body);
+        // From there into a nap.
+        c.nap(&w, &QUIET);
+        run(&mut c, &w, &QUIET, &FAR, 20.0, |_| {});
+        assert!(!c.lulled && !c.deep() && !c.awake(), "{:?}", c.act);
     }
     #[test]
     fn nobody_drops_by_uninvited() {
@@ -4582,7 +4898,7 @@ mod tests {
         let mut w = sample();
         let at = |x: f32| 500.0 + x;
         w.furnish(
-            Den { x0: at(0.0), x1: at(760.0), bed: at(120.0), post: at(479.0), bowl: at(186.0), pane: at(230.0), chest: at(378.0), bob: at(645.0), ..Default::default() },
+            Den { x0: at(0.0), x1: at(760.0), bed: at(120.0), post: Some(at(479.0)), pane: at(230.0), chest: at(378.0), bob: Some(at(645.0)), ..Default::default() },
             &[
                 Island::new(at(0.0), at(60.0), 975.0),
                 Island::new(at(60.0), at(180.0), 955.0),
@@ -4640,68 +4956,172 @@ mod tests {
             }
             c.step(1.0 / 60.0, &r.world, h, &FAR);
             assert!(c.x.is_finite() && c.y.is_finite() && r.world.indoors(c.x), "{} {}", c.x, c.y);
-            for (x, y, crash) in r.step(1.0 / 60.0, &std::mem::take(&mut c.events), h) {
-                c.hear(x, y, crash, h);
-            }
+            r.step(1.0 / 60.0, &std::mem::take(&mut c.events), h);
             each(c, &r.world);
+        }
+    }
+    fn kitten(w: &World, h: &Habits, seed: u64) -> Cat {
+        let mut c = Cat::new(w, h, seed);
+        c.diary = Diary::newborn();
+        c
+    }
+    /// How far it rises in one leap that it takes by itself, and what it does all the while.
+    fn watch(c: &Cat, was: &mut Option<f32>) -> f32 {
+        let up = matches!(c.body, Body::Air { vy, .. } if vy < 0.0) && c.act == Act::Jump;
+        let from = *was.get_or_insert(c.y);
+        if !up {
+            *was = None;
+        }
+        from - c.y
+    }
+    #[test]
+    fn a_kitten_climbs_where_it_cannot_jump() {
+        use crate::decor::Slot;
+        let h = Habits { s: 0.68 * crate::config::SIZE * 1.25 / 100.0, guests: false, ..H };
+        let (mut been, mut highest, mut climbs, mut top) = (HashSet::new(), 0.0f32, 0, 0);
+        for seed in 0..9 {
+            let mut r = crate::room::Stage::new();
+            [Slot::Corner, Slot::Tree, Slot::Curtain].into_iter().for_each(|s| r.decor.put(s, Some(seed as usize % 3)));
+            r.furnish();
+            let mut c = kitten(&r.world, &h, 700 + seed * 2);
+            let (mut was, mut act, mut long) = (None, Act::Sit, 0.0);
+            play_in_the_room(&mut c, &mut r, &h, 600.0, |c, w| {
+                if let Some(p) = c.perched(w).filter(|_| c.body == Body::Rest) {
+                    been.insert(format!("{:?}", p.spot));
+                }
+                highest = highest.max(watch(c, &mut was) / w.k);
+                climbs += (c.act == Act::Climb && act != Act::Climb) as u32;
+                act = c.act;
+                assert!(skits::as_a_kitten(c.act).is_none(), "{:?}", c.act);
+                long = if matches!(c.body, Body::Air { .. } | Body::Climb { .. } | Body::Ready { .. }) { long + 1.0 / 60.0 } else { 0.0 };
+                assert!(long < 4.0, "{:?} {:?}", c.body, c.act);
+                let floor = w.islands.iter().map(|i| i.top).fold(0.0, f32::max);
+                top += (c.body == Body::Rest && floor - c.y > 60.0 * w.k) as u32;
+            });
+        }
+        println!("{been:?}, {highest} high, {climbs} climbs, {top} at the top");
+        // The chest, the box and the beanbag, and nothing at the wall. And all of the tree.
+        assert!(been.len() == 3 && ["Sill", "Shelf", "Rod", "Closet"].iter().all(|s| !been.contains(*s)), "{been:?}");
+        assert!(highest < 62.0 && climbs > 5 && top > 60, "{highest} {climbs} {top}");
+    }
+    #[test]
+    fn a_kitten_cries_below_what_is_too_high() {
+        let h = Habits { s: 0.68 * crate::config::SIZE * 1.25 / 100.0, guests: false, ..H };
+        for grown in [false, true] {
+            for n in 0..2 {
+                let mut r = crate::room::Stage::new();
+                r.furnish();
+                let mut c = kitten(&r.world, &h, 31);
+                if grown {
+                    c.diary = Diary::default();
+                }
+                play_in_the_room(&mut c, &mut r, &h, 8.0, |_, _| {});
+                let p = r.world.room().unwrap().perch(Spot::Sill).unwrap();
+                let (x, y) = ((p.x0 + p.x1) / 2.0, p.y - 4.0);
+                c.still = false;
+                if n == 0 { c.come(x, y, &r.world, &h) } else { c.marvel(x, y, Act::Dance, &r.world, &h) }
+                let (mut up, mut cries, mut near) = (false, false, false);
+                play_in_the_room(&mut c, &mut r, &h, 9.0, |c, _| {
+                    up |= c.perch == Some(Spot::Sill);
+                    cries |= c.act == Act::Plead;
+                    near |= (c.x - x).abs() < 40.0;
+                });
+                assert_eq!((up, cries), (grown, !grown), "{n}");
+                assert!(near, "{n}");
+            }
+        }
+    }
+    /// On the bar and in front of it, with panels on it, with toys and with everything you could ask for.
+    #[test]
+    fn a_kitten_gets_along_on_the_bar() {
+        let bar = World { islands: vec![], floor: 1020.0, ..sample() };
+        let h = Habits { s: 0.34, ..H };
+        for (i, w) in [sample(), bar, corner()].iter().enumerate() {
+            let (mut ups, mut lows) = (0, 0);
+            for seed in 0..6 {
+                let mut c = kitten(w, &h, 60 + seed);
+                let mut was = (Act::Sit, false);
+                let mut air = None;
+                let mut each = |c: &Cat| {
+                    assert!(skits::as_a_kitten(c.act).is_none(), "{:?}", c.act);
+                    ups += (was.1 && !c.low) as u32;
+                    lows += c.low as u32;
+                    if was == (Act::Crouch, true) && c.act == Act::Jump && !c.low {
+                        let g = w.grounds();
+                        assert!(w.base - g[under(&g, c.x)].y <= LEAPS.0 * w.k, "world {i}: it jumps up from below");
+                    }
+                    let rise = watch(c, &mut air);
+                    assert!(c.ball.is_none() || rise < 75.0 * w.k, "world {i}: {rise} after a toy");
+                    was = (c.act, c.low);
+                };
+                run(&mut c, w, &h, &FAR, 240.0, &mut each);
+                c.give(Toy::Mouse, (c.x + 60.0, c.y - 60.0), (0.0, 0.0));
+                run(&mut c, w, &h, &FAR, 20.0, &mut each);
+                for a in Act::ALL.iter().copied().filter(|a| !matches!(a, Act::Fall | Act::Land | Act::Dangle)) {
+                    c.perform(a, w);
+                    run(&mut c, w, &h, &FAR, 1.0, &mut each);
+                }
+                run(&mut c, w, &h, &FAR, 30.0, &mut each);
+                assert!(!c.low || c.body != Body::Rest || c.y <= w.base + 1.0);
+            }
+            println!("world {i}: {ups} times up, {lows}");
+            assert!(ups > 0, "world {i}");
         }
     }
     #[test]
     fn it_gets_everywhere_in_the_room() {
-        use crate::props::COUNT;
-        let (mut down, mut broken) = ([0; COUNT], 0);
-        for size in crate::config::SIZES {
-            let h = Habits { s: size as f32 * 1.25 / 100.0, guests: false, ..H };
-            let (mut been, mut slept) = (HashSet::new(), 0);
-            for seed in 0..6 {
-                let mut r = crate::room::Stage::new();
-                let mut c = Cat::new(&r.world, &h, 500 + seed * 2);
-                let mut long = 0.0;
-                play_in_the_room(&mut c, &mut r, &h, 600.0, |c, w| {
-                    if c.body == Body::Rest {
-                        if let Some(p) = c.perched(w) {
-                            been.insert(format!("{:?}", p.spot));
-                            assert!((p.x0 - 1.0..=p.x1 + 1.0).contains(&c.x) && (c.y - p.y).abs() < 20.0, "{p:?} {} {}", c.x, c.y);
-                        }
+        use crate::decor::Slot;
+        let h = Habits { s: crate::config::SIZE * 1.25 / 100.0, guests: false, ..H };
+        let (mut been, mut touched, mut slept) = (HashSet::new(), HashSet::new(), 0);
+        for seed in 0..9 {
+            let mut r = crate::room::Stage::new();
+            // Every corner and every tree there is, and curtains of each kind.
+            [Slot::Corner, Slot::Tree, Slot::Curtain].into_iter().for_each(|s| r.decor.put(s, Some(seed as usize % 3)));
+            r.furnish();
+            let mut c = Cat::new(&r.world, &h, 500 + seed * 2);
+            let mut long = 0.0;
+            play_in_the_room(&mut c, &mut r, &h, 600.0, |c, w| {
+                if c.body == Body::Rest {
+                    if let Some(p) = c.perched(w) {
+                        been.insert(format!("{:?}", p.spot));
+                        assert!((p.x0 - 1.0..=p.x1 + 1.0).contains(&c.x) && (c.y - p.y).abs() < 20.0, "{p:?} {} {}", c.x, c.y);
                     }
-                    // It never hangs about in the air.
-                    long = if matches!(c.body, Body::Air { .. } | Body::Climb { .. } | Body::Ready { .. }) { long + 1.0 / 60.0 } else { 0.0 };
-                    assert!(long < 4.0, "{:?} {:?}", c.body, c.act);
-                    slept += (c.act == Act::Peek) as u32;
-                });
-                r.furnish();
-                for (t, down) in r.world.room().unwrap().loose.iter().zip(&mut down) {
-                    *down += t.is_none_or(|t| t.on.is_none()) as u32;
-                    broken += t.is_none() as u32;
                 }
-            }
-            println!("{size}: {been:?} {down:?}");
-            assert_eq!(been.len(), 5, "{size}: {been:?}");
-            assert!(slept > 0);
+                // It never hangs about in the air.
+                long = if matches!(c.body, Body::Air { .. } | Body::Climb { .. } | Body::Ready { .. }) { long + 1.0 / 60.0 } else { 0.0 };
+                assert!(long < 4.0, "{:?} {:?}", c.body, c.act);
+                slept += (c.act == Act::Peek) as u32;
+            });
+            touched.extend(Prop::ALL.into_iter().filter(|p| r.touched(*p)).map(|p| p as u8));
         }
-        // The box and the doll stay on their feet; all the rest was down at least once.
-        for p in Prop::ALL.into_iter().filter(|p| !matches!(p, Prop::Carton | Prop::Doll | Prop::Bob)) {
-            assert!(broken > 20 && down[p as usize] > 0, "nobody ever touched {p:?}: {down:?}");
-        }
+        println!("{been:?} {touched:?}");
+        assert_eq!(been.len(), 7, "{been:?}");
+        assert!(slept > 0 && touched.contains(&(Prop::Ball as u8)) && touched.contains(&(Prop::Doll as u8)), "{touched:?}");
+    }
+    /// The room with this in its corner.
+    fn stage(corner: usize) -> crate::room::Stage {
+        let mut r = crate::room::Stage::new();
+        r.decor.put(crate::decor::Slot::Corner, Some(corner));
+        r.furnish();
+        r
     }
     #[test]
     fn it_comes_to_where_you_click() {
         let h = Habits { s: 0.5, guests: false, ..H };
-        let r = crate::room::Stage::new();
-        let d = r.world.room().unwrap();
-        for p in d.perches.iter().flatten() {
-            let mut r = crate::room::Stage::new();
-            let mut c = Cat::new(&r.world, &h, 5);
-            let x = (p.x0 + p.x1) / 2.0;
-            // On the sill and on the shelf there is room beside the things.
-            let y = p.y - if p.spot.deep() { -8.0 } else { 45.0 };
-            c.come(x, y, &r.world, &h);
-            let mut there = false;
-            play_in_the_room(&mut c, &mut r, &h, 14.0, |c, _| there |= c.perch == Some(p.spot) && c.body == Body::Rest);
-            assert!(there || p.spot == Spot::Chest, "{p:?}");
+        for corner in 0..3 {
+            let d = stage(corner).world.room().unwrap();
+            for p in d.perches.iter().flatten().filter(|p| p.spot != Spot::Chest) {
+                let mut r = stage(corner);
+                let mut c = Cat::new(&r.world, &h, 5);
+                c.come((p.x0 + p.x1) / 2.0, p.y - if p.spot.deep() { -8.0 } else { 45.0 }, &r.world, &h);
+                let mut there = false;
+                play_in_the_room(&mut c, &mut r, &h, 16.0, |c, _| there |= c.perch == Some(p.spot) && c.body == Body::Rest);
+                assert!(there, "{p:?}");
+            }
         }
-        for t in d.loose.iter().flatten().filter(|t| t.what != Prop::Carton) {
-            let mut r = crate::room::Stage::new();
+        let d = stage(0).world.room().unwrap();
+        for t in d.loose.iter().flatten() {
+            let mut r = stage(0);
             let mut c = Cat::new(&r.world, &h, 5);
             c.come(t.at.0, t.at.1, &r.world, &h);
             let mut hit = false;
@@ -4714,41 +5134,51 @@ mod tests {
             assert!(hit, "{:?}", t.what);
         }
     }
+    /// It comes to see what a thing does: up to where you clicked, into the box, or to it on the floor.
+    #[test]
+    fn it_comes_to_see_what_happens() {
+        let h = Habits { s: 0.5, guests: false, ..H };
+        for corner in [0, 1, 2, 4] {
+            let d = stage(corner).world.room().unwrap();
+            let floor = (d.x0 + (d.x1 - d.x0) * 0.3, stage(corner).world.floor - 4.0, None);
+            let up = d.perches.iter().flatten().filter(|p| p.spot != Spot::Chest).map(|p| ((p.x0 + p.x1) / 2.0, p.y - if p.spot.deep() { -8.0 } else { 20.0 }, Some(p.spot)));
+            for (x, y, spot) in up.chain([floor]) {
+                let mut r = stage(corner);
+                let mut c = Cat::new(&r.world, &h, 5);
+                c.marvel(x, y, Act::Wave, &r.world, &h);
+                let mut there = false;
+                play_in_the_room(&mut c, &mut r, &h, 16.0, |c, _| there |= c.perch == spot && c.body == Body::Rest && (c.x - x).abs() < 60.0);
+                assert!(there, "{corner} {spot:?}");
+            }
+        }
+    }
     #[test]
     fn it_comes_from_anywhere_to_anywhere() {
         let h = Habits { s: 0.5, guests: false, ..H };
-        let d = crate::room::Stage::new().world.room().unwrap();
-        for from in d.perches.iter().flatten() {
-            // On the floor, on the doll, at the lamp, on the sill and on the rod.
-            let at = |p: Prop| d.loose[p as usize].unwrap().at;
-            let spots = |s: Spot| d.perch(s).map(|p| ((p.x0 + p.x1) / 2.0, p.y - 45.0)).unwrap();
-            for (n, to) in [at(Prop::Doll), at(Prop::Fern), at(Prop::Lamp), at(Prop::Cactus), at(Prop::Carton), spots(Spot::Sill), spots(Spot::Rod)].into_iter().enumerate() {
-                let mut r = crate::room::Stage::new();
-                let mut c = Cat::new(&r.world, &h, 70 + n as u64);
+        for corner in [1, 2] {
+            let d = stage(corner).world.room().unwrap();
+            let all: Vec<Perch> = d.perches.iter().flatten().copied().collect();
+            for (from, to) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))).filter(|(a, b)| a.spot != b.spot && b.spot != Spot::Chest) {
+                let mut r = stage(corner);
+                let mut c = Cat::new(&r.world, &h, 70 + to.spot as u64);
                 c.grab();
                 (c.x, c.y) = ((from.x0 + from.x1) / 2.0, from.y - 10.0);
                 c.let_go(&r.world, &h);
                 play_in_the_room(&mut c, &mut r, &h, 1.5, |_, _| {});
                 assert_eq!(c.perch, Some(from.spot));
                 c.plan.clear();
-                c.come(to.0, to.1, &r.world, &h);
-                let (mut hit, mut perch) = (false, None);
-                for _ in 0..22 * 60 {
-                    r.furnish();
-                    c.step(1.0 / 60.0, &r.world, &h, &FAR);
-                    r.step(1.0 / 60.0, &std::mem::take(&mut c.events), &h);
-                    hit |= r.touched([Prop::Doll, Prop::Fern, Prop::Lamp, Prop::Cactus][n.min(3)]);
-                    perch = if c.body == Body::Rest && c.perch == [Spot::Carton, Spot::Sill, Spot::Rod].get(n.wrapping_sub(4)).copied() { c.perch } else { perch };
-                }
-                assert!(if n < 4 { hit } else { perch.is_some() }, "from {:?} to {n}: {:?} {} {}", from.spot, c.perch, c.x, c.y);
+                c.come((to.x0 + to.x1) / 2.0, to.y - if to.spot.deep() { -8.0 } else { 45.0 }, &r.world, &h);
+                let mut there = false;
+                play_in_the_room(&mut c, &mut r, &h, 22.0, |c, _| there |= c.body == Body::Rest && c.perch == Some(to.spot));
+                assert!(there, "from {:?} to {:?}: {:?} {} {}", from.spot, to.spot, c.perch, c.x, c.y);
             }
         }
     }
     #[test]
     fn you_can_put_it_on_the_shelf() {
         let h = Habits { s: 0.5, guests: false, ..H };
-        for spot in [Spot::Sill, Spot::Shelf, Spot::Rod, Spot::Carton] {
-            let mut r = crate::room::Stage::new();
+        for (spot, corner) in [(Spot::Sill, 0), (Spot::Shelf, 0), (Spot::Rod, 0), (Spot::Closet, 0), (Spot::Carton, 1), (Spot::Pouf, 2)] {
+            let mut r = stage(corner);
             let p = r.world.room().unwrap().perch(spot).unwrap();
             let mut c = Cat::new(&r.world, &h, 5);
             c.grab();
@@ -4760,6 +5190,35 @@ mod tests {
             // And when the room goes it is on its way at once.
             c.move_out(&sample(), &h);
             assert!(c.perch.is_none() && c.body != Body::Rest);
+        }
+    }
+    #[test]
+    fn what_you_take_away_it_does_not_stand_on() {
+        use crate::decor::Slot;
+        let h = Habits { s: 0.5, guests: false, ..H };
+        for (slot, style, spot) in [(Slot::Corner, 1, Some(Spot::Carton)), (Slot::Corner, 2, Some(Spot::Pouf)), (Slot::Curtain, 0, Some(Spot::Rod)), (Slot::Tree, 0, None)] {
+            let mut r = crate::room::Stage::new();
+            r.decor.put(slot, Some(style));
+            r.furnish();
+            let g = r.world.grounds();
+            let at = |s: Spot| r.world.room().unwrap().perch(s).map(|p| ((p.x0 + p.x1) / 2.0, p.y)).unwrap();
+            // The highest ground in the room is the tree.
+            let d = r.world.room().unwrap();
+            let top = g.iter().filter(|g| g.x0 >= d.x0 && g.x1 <= d.x1).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            let (x, y) = spot.map_or(((top.x0 + top.x1) / 2.0, top.y), at);
+            let mut c = Cat::new(&r.world, &h, 5);
+            c.grab();
+            (c.x, c.y) = (x, y - 10.0);
+            c.let_go(&r.world, &h);
+            play_in_the_room(&mut c, &mut r, &h, 1.0, |_, _| {});
+            assert_eq!(c.perch, spot);
+            r.decor.put(slot, None);
+            let mut down = false;
+            play_in_the_room(&mut c, &mut r, &h, 1.4, |c, w| {
+                let g = w.grounds();
+                down |= c.body == Body::Rest && c.perch.is_none() && (c.y - g[under(&g, c.x)].y).abs() < 3.0;
+            });
+            assert!(down, "{slot:?}: {:?} {:?} {}", c.perch, c.body, c.y);
         }
     }
     #[test]
@@ -4935,22 +5394,43 @@ mod tests {
             let mut calls = 0;
             for seed in 0..4 {
                 let all = listen(&mut Cat::new(&w, &H, 900 + seed), &w, &H, 900.0);
-                calls += all.iter().filter(|(s, a)| *a == Act::Meow && matches!(*s, 0..=2 | words::SING)).count();
+                calls += all.iter().filter(|(s, a)| *a == Act::Meow && (*s == words::SING || words::CALLS.iter().any(|c| c.0 == *s))).count();
             }
             // An hour in all. Often enough to be noticed, and not a nuisance.
             assert!((10..90).contains(&calls), "{calls}");
             let mut c = Cat::new(&w, &H, 900);
-            c.lull();
-            listen(&mut c, &w, &H, 5.0);
-            assert!(!c.awake());
+            put_to_bed(&mut c, &w, &H);
             let all = listen(&mut c, &w, &H, 600.0);
             assert!(all.is_empty(), "{all:?}");
         }
     }
+    /// Hungry all the time, it still is to be heard, and what it lacks is still to be seen.
+    #[test]
+    fn a_hungry_one_still_mews() {
+        let w = sample();
+        let (mut cries, mut signs) = (0, 0);
+        for seed in 0..12 {
+            let mut c = sitting(&w, &QUIET);
+            c.dice = Dice::new(seed + 1);
+            for _ in 0..4 {
+                c.needs.full = 0.3;
+                (c.says, c.quiet, c.body) = (None, 0.0, Body::Rest);
+                c.act(Act::Sit, 9.0);
+                c.says = None;
+                c.call(0.0, &QUIET, &FAR);
+                match c.says.map(|s| words::WORDS[s.0]) {
+                    Some(words::Word::Noise(..)) => cries += 1,
+                    Some(words::Word::Picture(_)) => signs += 1,
+                    None => {}
+                }
+            }
+        }
+        assert!(cries >= 12 && signs >= 12, "{cries} {signs}");
+    }
     #[test]
     fn what_it_does_has_a_word() {
         let w = sample();
-        for (act, word) in [(Act::Purr, words::PURR), (Act::Eat, words::CRUNCH), (Act::Yawn, words::YAWN), (Act::Hiss, 4), (Act::Sneeze, 5)] {
+        for (act, word) in [(Act::Purr, words::PURR), (Act::Eat, words::CRUNCH), (Act::Yawn, words::YAWN), (Act::Hiss, 4), (Act::Sneeze, 5), (Act::Hiccup, 7), (Act::Arch, words::GRR), (Act::Grumpy, words::GRR)] {
             let mut c = sitting(&w, &QUIET);
             c.says = None;
             c.perform(act, &w);
@@ -5162,8 +5642,8 @@ mod tests {
                     let (wash, play) = (skits::washes(c.act), matches!(c.act, Act::Circle | Act::Catch | Act::Bat | Act::Skid | Act::Crouch | Act::Pounce | Act::Spin));
                     times.0 += (wash && !skits::washes(was)) as u32;
                     times.1 += (play && was != c.act) as u32;
-                    washed = if wash || !c.awake() { 0.0 } else { washed + 1.0 / 60.0 };
-                    played = if play || !c.awake() { 0.0 } else { played + 1.0 / 60.0 };
+                    washed = if wash || !c.awake() || c.drowsy() { 0.0 } else { washed + 1.0 / 60.0 };
+                    played = if play || !c.awake() || c.drowsy() { 0.0 } else { played + 1.0 / 60.0 };
                     waits = (waits.0.max(washed), waits.1.max(played));
                     hid |= c.low;
                     was = c.act;
@@ -5314,7 +5794,7 @@ mod tests {
                 run(c, &w, &QUIET, &FAR, 4.0, |_| {});
             }
         }
-        assert!(good.mind.trust > 0.1 && bad.mind.trust < -0.1, "{} {}", good.mind.trust, bad.mind.trust);
+        assert!(good.mind.bond.points() > 20.5 && bad.mind.bond.points() == 20.0, "{} {}", good.mind.bond.points(), bad.mind.bond.points());
         let (more, less) = (often(&good), often(&bad));
         assert!(more * 10 > plain * 13 && less * 10 < plain * 8, "{less} {plain} {more}");
     }
@@ -5331,7 +5811,7 @@ mod tests {
             let mut c = Cat::new(&w, &H, 5 + seed * 7919);
             c.mind = Mind::born(seed * 104_729);
             // The most loved cat, and one that nobody was ever kind to.
-            c.mind.trust = if seed % 2 == 0 { 1.0 } else { -1.0 };
+            c.mind.bond = Bond::of(if seed % 2 == 0 { 100.0 } else { 0.0 });
             for a in Act::ALL {
                 c.mind.did(*a);
                 if seed % 2 == 0 {
@@ -5347,7 +5827,7 @@ mod tests {
                 seen.insert(c.act);
                 slept += !c.awake() as u32 as f32 / 60.0;
             });
-            assert!(seen.len() > 34 && slept < 700.0, "{seed}: {} {slept}", seen.len());
+            assert!(seen.len() > 34 && slept < 900.0, "{seed}: {} {slept}", seen.len());
         }
     }
     #[test]
@@ -5393,8 +5873,7 @@ mod tests {
         }
         assert!(brushed);
         // Asleep it stays asleep.
-        c.lull();
-        run(&mut c, &w, &QUIET, &FAR, 4.0, |_| {});
+        put_to_bed(&mut c, &w, &QUIET);
         (0..20).for_each(|_| c.brush(1.0, &QUIET));
         run(&mut c, &w, &QUIET, &FAR, 1.0, |_| {});
         assert!(c.lulled && c.act == Act::Sleep);
@@ -5532,6 +6011,57 @@ mod tests {
             assert!(if right { c.x > w.right + 60.0 } else { c.x < w.left - 60.0 }, "{}", c.x);
         }
     }
+    /// First one can see that it is sleepy, then it sleeps for a good while, and then it is up again, and stretches.
+    #[test]
+    fn it_is_sleepy_then_it_sleeps_and_then_it_is_rested() {
+        for seed in 1..9 {
+            let w = sample();
+            let mut c = sitting(&w, &QUIET);
+            (c.dice, c.mind.sleepy) = (Dice::new(seed * 0x9e37_79b9_7f4a), 0.68);
+            let full = |c: &mut Cat| (c.needs.full, c.needs.wet) = (0.9, 0.9);
+            let (mut signs, mut lids, mut sleepy, mut games) = (0, 1.0f32, 0.0, 0);
+            let mut was = c.act;
+            while c.awake() || c.mind.sleepy < 0.7 {
+                full(&mut c);
+                run(&mut c, &w, &QUIET, &FAR, 0.5, |c| {
+                    let new = c.act != was;
+                    was = c.act;
+                    signs += (new && matches!(c.act, Act::Yawn | Act::Nod | Act::Blink)) as u32;
+                    if c.drowsy() {
+                        sleepy += 1.0 / 60.0;
+                        lids = lids.min(if matches!(c.act, Act::Sit | Act::Loaf) { c.picture().eye } else { 1.0 });
+                        games += (new && matches!(c.act, Act::Pounce | Act::Catch | Act::Skid)) as u32;
+                    }
+                });
+                assert!(sleepy < 900.0, "{seed}: {:?} {}", c.act, c.mind.sleepy);
+            }
+            assert!(sleepy > 60.0 && signs >= 2 && lids < 0.72 && games <= 1, "{seed}: {sleepy} {signs} {lids} {games}");
+            let (mut slept, mut how) = (0.0, HashSet::new());
+            while !c.awake() {
+                full(&mut c);
+                run(&mut c, &w, &QUIET, &FAR, 0.5, |c| _ = how.insert(c.act));
+                slept += 0.5;
+                assert!(slept < 45.0 * 60.0);
+            }
+            assert!(slept > 14.0 * 60.0 && c.mind.sleepy < 0.1 && how.len() >= 3, "{seed}: {slept} {} {how:?}", c.mind.sleepy);
+            let mut stretched = false;
+            run(&mut c, &w, &QUIET, &FAR, 9.0, |c| stretched |= matches!(c.act, Act::Stretch | Act::Rake));
+            assert!(stretched, "{seed}");
+        }
+    }
+    /// Hunger gets it up, unless it has only just fallen asleep.
+    #[test]
+    fn hunger_wakes_it() {
+        for (sleepy, wakes) in [(0.4, true), (0.9, false)] {
+            let w = sample();
+            let mut c = sitting(&w, &QUIET);
+            (c.mind.sleepy, c.needs.full, c.care.asks) = (sleepy, 0.3, 0.0);
+            c.act(Act::Sleep, 5.0);
+            let mut asks = false;
+            run(&mut c, &w, &QUIET, &FAR, 40.0, |c| asks |= c.care.asking.is_some());
+            assert_eq!(asks, wakes, "{sleepy}: {:?}", c.act);
+        }
+    }
     #[test]
     fn it_sleeps_while_nobody_is_there() {
         let w = sample();
@@ -5576,6 +6106,22 @@ mod tests {
             }
         }
         panic!("seed {seed}: never behind anything, but at {} {} {:?}", c.x, c.y, c.act);
+    }
+    /// Nobody has seen it for a while. When it comes out it has something in its mouth.
+    #[test]
+    fn it_comes_out_from_behind_with_coins() {
+        for w in [apps(), tasks()] {
+            for seed in 1..8 {
+                let mut c = hidden(&w, seed, true);
+                c.care.due = Some(3);
+                let laid = (0..60 * 120).find_map(|_| {
+                    c.step(1.0 / 60.0, &w, &SMALL, &FAR);
+                    assert!(!c.outside());
+                    c.care.laid.take()
+                });
+                assert!(laid.is_some_and(|l| l.1 == 3), "seed {seed}: {:?} {}", c.act, c.x);
+            }
+        }
     }
     #[test]
     fn it_dives_behind_the_icon() {

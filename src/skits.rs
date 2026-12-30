@@ -64,8 +64,6 @@ pub enum Step {
     Mount(Spot),
     /// Go to the nearest of these that it can get at, and do this to it.
     At(&'static [Prop], Act, f32),
-    /// Leap at what hangs there.
-    Reach(Prop),
     /// A toy out of the chest.
     Fling,
 }
@@ -128,6 +126,31 @@ pub fn on_all_fours(a: Act) -> Option<Act> {
         Act::Dance => Act::Knead,
         Act::Box => Act::Swipe,
         Act::Bow => Act::Proud,
+        _ => return None,
+    })
+}
+/// What a kitten does instead of something that only comes with the years: to be proud, to sulk, to give a paw, to chatter at birds, to perform, and all
+/// that it would know from the internet. `None`: this one it does like any cat.
+pub fn as_a_kitten(a: Act) -> Option<Act> {
+    Some(match a {
+        Act::Proud | Act::Polite => Act::Sit,
+        Act::Sulk => Act::Chin,
+        Act::Beckon | Act::Five => Act::Wave,
+        Act::Wink => Act::Blink,
+        Act::Bow => Act::Stretch,
+        Act::Dance | Act::Bongo => Act::Knead,
+        Act::Sing | Act::Pop => Act::Meow,
+        Act::Flip => Act::Roll,
+        Act::Tap | Act::Vibe => Act::Listen,
+        Act::Chatter | Act::Ascend => Act::LookUp,
+        Act::Oiia | Act::Huh | Act::SideEye => Act::Tilt,
+        Act::Cry | Act::Grumpy => Act::Plead,
+        Act::Happy => Act::Purr,
+        Act::Scolded => Act::Crouch,
+        Act::Shock => Act::Startle,
+        Act::Drool => Act::Blep,
+        Act::Cough => Act::Sneeze,
+        Act::Load => Act::Nod,
         _ => return None,
     })
 }
@@ -255,6 +278,23 @@ pub const BED: &[Skit] = &[
     (1.0, &[Do(Act::Yawn, 2.1), Do(Act::Side, 7.0), Do(Act::Dream, 42.0)]),
     (0.7, &[Do(Act::Flop, 2.6), Do(Act::Belly, 5.0), Do(Act::Upside, 40.0)]),
 ];
+/// It can hardly keep its eyes open.
+pub const SLEEPY: &[Skit] = &[
+    (2.0, &[Do(Act::Yawn, 2.1), Do(Act::Loaf, 22.0)]),
+    (1.6, &[Do(Act::Loaf, 12.0), Do(Act::Nod, 8.4), Do(Act::Loaf, 10.0)]),
+    (1.4, &[Do(Act::Blink, 6.2), Do(Act::Chin, 24.0)]),
+    (1.2, &[Do(Act::Sit, 6.0), Do(Act::Nod, 8.4), Do(Act::Yawn, 2.1), Do(Act::Sphinx, 14.0)]),
+    (1.0, &[Do(Act::Knead, 5.0), Do(Act::Loaf, 20.0)]),
+    (1.0, &[Do(Act::Groom, 4.6), Do(Act::Yawn, 2.1), Do(Act::Side, 18.0)]),
+    (0.7, &[Do(Act::Stretch, 2.2), Do(Act::Yawn, 2.1), Do(Act::Sprawl, 18.0)]),
+];
+/// There is nothing in its bowl. It has a look, all the same.
+pub const PROWLS: &[Skit] = &[
+    (1.6, &[Do(Act::Sniff, 2.4), Do(Act::Tilt, 2.4), You, Do(Act::Sit, 6.0)]),
+    (1.2, &[Do(Act::Sniff, 1.8), Go(40.0, Gait::Walk), Turn, Go(40.0, Gait::Walk), Do(Act::Sniff, 1.8), You, Do(Act::Plead, 3.6), Do(Act::Loaf, 9.0)]),
+    (1.0, &[Do(Act::Sniff, 1.6), Do(Act::Dig, 1.6), You, Do(Act::Meow, 1.5), Do(Act::Sit, 7.0)]),
+    (0.8, &[Do(Act::Sniff, 2.0), Do(Act::Blep, 2.4), Do(Act::Loaf, 12.0)]),
+];
 /// And up again.
 pub const WAKE: &[Skit] = &[
     (2.0, &[Do(Act::Stretch, 2.2), Do(Act::Sit, 4.0)]),
@@ -310,32 +350,35 @@ pub const FOUND: &[Skit] = &[
 // What stands in the room.
 pub const POST: &[Skit] =
     &[(2.0, &[Face(1.0), Do(Act::Claw, 3.6), Do(Act::Stretch, 2.2)]), (1.0, &[Face(1.0), Do(Act::Sniff, 1.4), Do(Act::Claw, 4.6), Do(Act::Proud, 2.6)]), (1.0, &[Face(1.0), Do(Act::Rub, 3.4)])];
-pub const BOWL: &[Skit] = &[
-    (2.0, &[Face(1.0), Do(Act::Sniff, 1.4), Do(Act::Eat, 4.2), Do(Act::Wash, 3.0)]),
-    (1.4, &[Face(1.0), Do(Act::Drink, 5.0), Do(Act::Bib, 2.2)]),
-    (0.8, &[Face(1.0), Do(Act::Sniff, 1.6), Do(Act::Beg, 3.0), Do(Act::Sulk, 5.0)]),
-    (0.8, &[Face(1.0), Do(Act::Sniff, 1.2), Do(Act::Tap, 4.6), Do(Act::Plead, 3.6), Do(Act::Eat, 3.4)]),
-];
 pub const PANE: &[Skit] = &[
     (2.0, &[Do(Act::LookUp, 5.0), Do(Act::Chatter, 3.4), Do(Act::LookUp, 4.0)]),
     (1.0, &[Do(Act::LookUp, 4.0), Do(Act::Meerkat, 3.6), Do(Act::Sit, 4.0)]),
     (0.8, &[Do(Act::Flop, 3.0), Do(Act::Side, 14.0)]),
 ];
 pub const CHEST: &[Skit] = &[(1.5, &[Do(Act::Sniff, 2.4), Do(Act::Dig, 2.4), Do(Act::Tilt, 2.4)]), (1.0, &[Do(Act::Sniff, 1.8), Do(Act::Beg, 3.4), Do(Act::Meow, 1.5)])];
-/// Up on the sill, in the sun. There is a cactus.
+/// Up on the sill, in the sun.
 pub const SILL: &[Skit] = &[
     (2.0, &[Mount(Spot::Sill), Do(Act::LookUp, 3.0), Do(Act::Chatter, 3.0), Do(Act::Sit, 5.0)]),
-    (1.8, &[Mount(Spot::Sill), At(CACTUS, Act::Nudge, 5.4), Do(Act::Tilt, 1.6), Do(Act::Proud, 3.0)]),
-    (1.0, &[Mount(Spot::Sill), Do(Act::Sniff, 1.6), At(CACTUS, Act::Swipe, 1.4), Do(Act::LookBack, 1.6), Do(Act::Shy, 2.6)]),
+    (1.2, &[Mount(Spot::Sill), Do(Act::Meerkat, 3.4), Do(Act::Chatter, 2.6), Do(Act::Tail, 3.6)]),
     (1.0, &[Mount(Spot::Sill), Do(Act::Stretch, 2.2), Do(Act::Loaf, 16.0)]),
     (0.8, &[Mount(Spot::Sill), Do(Act::Side, 14.0), Do(Act::Yawn, 2.1)]),
 ];
-/// The shelf. Nobody needs that many books.
+/// The shelf. There is just enough room between the things.
 pub const SHELF: &[Skit] = &[
-    (2.0, &[Mount(Spot::Shelf), At(ON_SHELF, Act::Nudge, 5.4), Do(Act::Tilt, 1.4), At(ON_SHELF, Act::Nudge, 5.4), Do(Act::Proud, 3.0)]),
-    (1.4, &[Mount(Spot::Shelf), At(ON_SHELF, Act::Swipe, 1.5), At(ON_SHELF, Act::Swipe, 1.5), At(ON_SHELF, Act::Swipe, 1.5), Do(Act::Wash, 3.0)]),
-    (1.0, &[Mount(Spot::Shelf), Do(Act::Tail, 3.6), At(ON_SHELF, Act::Rub, 3.2), Do(Act::Loaf, 10.0)]),
+    (1.6, &[Mount(Spot::Shelf), Do(Act::Sniff, 1.8), Do(Act::Tail, 3.6), Do(Act::Loaf, 10.0)]),
+    (1.2, &[Mount(Spot::Shelf), Do(Act::Rub, 3.2), Do(Act::Wash, 3.0), Do(Act::Sit, 5.0)]),
     (0.8, &[Mount(Spot::Shelf), Do(Act::Meerkat, 3.4), Do(Act::Chin, 10.0)]),
+];
+/// On top of the wardrobe. From there it sees who comes in.
+pub const CLOSET: &[Skit] = &[
+    (1.6, &[Mount(Spot::Closet), Do(Act::Proud, 3.0), Do(Act::Loaf, 14.0)]),
+    (1.2, &[Mount(Spot::Closet), Do(Act::Peek, 4.0), Do(Act::Chin, 12.0)]),
+    (1.0, &[Mount(Spot::Closet), Do(Act::Sniff, 1.6), Do(Act::Stretch, 2.2), Do(Act::Side, 14.0)]),
+];
+/// It sinks in, and stays.
+pub const POUF: &[Skit] = &[
+    (1.6, &[Mount(Spot::Pouf), Do(Act::Dig, 2.0), Do(Act::Loaf, 16.0)]),
+    (1.0, &[Mount(Spot::Pouf), Do(Act::Flop, 2.4), Do(Act::Sprawl, 12.0)]),
 ];
 /// Up the curtain, to where nobody can get it down.
 pub const ROD: &[Skit] = &[
@@ -349,17 +392,7 @@ pub const RUMMAGE: &[Skit] =
 pub const CARTON: &[Skit] = &[
     (2.0, &[Do(Act::Sniff, 1.6), Mount(Spot::Carton), Do(Act::Peek, 9.0)]),
     (1.4, &[Do(Act::Crouch, 1.0), Mount(Spot::Carton), Do(Act::Peek, 3.0), Do(Act::Startle, 0.8), Do(Act::Peek, 7.0)]),
-    (1.0, &[Do(Act::Sniff, 1.2), At(BOX, Act::Rake, 2.4), Mount(Spot::Carton), Do(Act::Peek, 12.0)]),
-];
-/// The picture on the wall hangs straight. That will not do.
-pub const PORTRAIT: &[Skit] = &[
-    (1.6, &[Do(Act::LookUp, 1.6), Reach(Prop::Portrait), Do(Act::Tilt, 1.6), Reach(Prop::Portrait), Do(Act::Proud, 2.4)]),
-    (1.0, &[Do(Act::Crouch, 0.9), Reach(Prop::Portrait), Reach(Prop::Portrait), Do(Act::Groom, 3.0)]),
-];
-pub const FERN: &[Skit] = &[
-    (1.4, &[At(PLANT, Act::Sniff, 1.8), At(PLANT, Act::Swipe, 1.5), Do(Act::Tilt, 1.6), At(PLANT, Act::Swipe, 1.5), Do(Act::LookBack, 1.6)]),
-    (1.0, &[At(PLANT, Act::Rub, 3.6), At(PLANT, Act::Sniff, 1.6), Do(Act::Sneeze, 1.7)]),
-    (0.8, &[At(PLANT, Act::Nudge, 5.4), Do(Act::Shy, 3.0)]),
+    (1.0, &[Do(Act::Sniff, 1.2), Do(Act::Rake, 2.4), Mount(Spot::Carton), Do(Act::Peek, 12.0)]),
 ];
 /// It always gets up again. Cats take that personally.
 pub const DOLL: &[Skit] = &[
@@ -372,18 +405,8 @@ pub const BALL: &[Skit] = &[
     (1.6, &[At(BEACH, Act::Swipe, 0.45), At(BEACH, Act::Swipe, 0.45), At(BEACH, Act::Swipe, 0.45), At(BEACH, Act::Pounce, 1.4), Do(Act::Proud, 2.4)]),
     (1.0, &[At(BEACH, Act::Nudge, 2.7), At(BEACH, Act::Swipe, 0.45), At(BEACH, Act::Box, 1.4), Do(Act::Sprawl, 5.0)]),
 ];
-pub const TOWER: &[Skit] =
-    &[(1.4, &[At(WOOD, Act::Sniff, 1.6), At(WOOD, Act::Nudge, 5.4), Do(Act::Proud, 3.0)]), (1.2, &[At(WOOD, Act::Swipe, 0.9), Do(Act::Startle, 0.8), At(WOOD, Act::Swipe, 0.9), Do(Act::Dance, 2.8)])];
-/// Empty. It shows you.
-pub const DISH: &[Skit] = &[(1.0, &[At(EMPTY, Act::Nudge, 5.4), Do(Act::Plead, 3.0), Do(Act::Meow, 1.5)]), (0.8, &[At(EMPTY, Act::Tap, 3.6), At(EMPTY, Act::Swipe, 0.8), Do(Act::Sulk, 4.0)])];
-const CACTUS: &[Prop] = &[Prop::Cactus];
-const ON_SHELF: &[Prop] = &[Prop::Book0, Prop::Book1, Prop::Book2, Prop::Book3, Prop::Book4, Prop::Lamp, Prop::Ivy];
-const BOX: &[Prop] = &[Prop::Carton];
-const PLANT: &[Prop] = &[Prop::Fern];
 const ROLY: &[Prop] = &[Prop::Doll];
 const BEACH: &[Prop] = &[Prop::Ball];
-const WOOD: &[Prop] = &Prop::BLOCKS;
-const EMPTY: &[Prop] = &[Prop::Bowl];
 /// The ball that hangs from the tree.
 pub const BOB: &[Skit] = &[(2.0, &[Face(1.0), Do(Act::Box, 3.0), Do(Act::Tilt, 2.0)]), (1.0, &[Face(1.0), Do(Act::Crouch, 0.8), Do(Act::Box, 2.4), Do(Act::Hiss, 1.0), Do(Act::Box, 1.4)])];
 
@@ -649,6 +672,61 @@ pub const BANG: &[Skit] = &[(1.2, &[Do(Act::Startle, 0.9), Do(Act::Crouch, 1.0)]
 pub const SOAPY: &[Skit] = &[(1.4, &[Do(Act::Sneeze, 1.7)]), (1.0, &[Do(Act::Blep, 1.6)]), (0.8, &[Do(Act::Shake, 1.3)])];
 pub const SOAKED: &[Skit] = &[(1.2, &[Do(Act::Wash, 3.6), Do(Act::Proud, 2.4)]), (1.0, &[Do(Act::Blep, 4.0), Do(Act::Sit, 3.0)]), (0.8, &[Do(Act::Hiccup, 3.4), Do(Act::Tilt, 2.0)])];
 
+/// This toy again? It has had enough of it for now.
+pub const TIRED_OF: &[Skit] = &[
+    (1.6, &[Do(Act::Sniff, 1.6), Away, Go(70.0, Gait::Walk), Do(Act::Wash, 3.6)]),
+    (1.2, &[Do(Act::Yawn, 2.1), Do(Act::Loaf, 6.0)]),
+    (1.0, &[Do(Act::Tap, 1.6), Do(Act::Blink, 2.6), Do(Act::Groom, 3.4)]),
+    (0.7, &[Do(Act::SideEye, 4.4), Do(Act::Sit, 2.0)]),
+];
+/// It only looks where that came from.
+pub const UNMOVED: &[Skit] = &[
+    (1.4, &[Do(Act::Tilt, 1.6), Do(Act::Blink, 2.4), Do(Act::Loaf, 5.0)]),
+    (1.1, &[Do(Act::Yawn, 2.1), Do(Act::Chin, 5.0)]),
+    (0.9, &[Do(Act::SideEye, 4.4), Do(Act::Sit, 2.0)]),
+    (0.8, &[Do(Act::Wash, 3.6), Do(Act::Sit, 2.0)]),
+];
+/// It plays on, but lying down.
+pub const LAZES: &[Skit] = &[(1.4, &[Do(Act::Sphinx, 1.6), Do(Act::Tail, 2.4)]), (1.2, &[Do(Act::Side, 4.0)]), (0.8, &[Do(Act::Groom, 2.8)]), (0.6, &[Do(Act::Yawn, 2.1), Do(Act::Sit, 1.2)])];
+/// Not that hand again.
+pub const FLINCHES: &[Skit] =
+    &[(1.4, &[Do(Act::Crouch, 0.4), Away, Go(150.0, Gait::Run), You, Do(Act::Crouch, 2.4), Do(Act::Sit, 3.0)]), (1.0, &[Away, Go(120.0, Gait::Trot), You, Do(Act::Listen, 2.4), Do(Act::Loaf, 5.0)])];
+/// Up and down the bar, for no reason at all.
+pub const ZOOMIES: &[Skit] = &[
+    (1.4, &[Do(Act::Crouch, 0.8), Go(380.0, Gait::Run), Do(Act::Skid, 0.9), Turn, Go(420.0, Gait::Run), Do(Act::Skid, 0.9), Turn, Go(260.0, Gait::Run), Do(Act::Flop, 3.0)]),
+    (1.0, &[Do(Act::Startle, 0.8), Go(460.0, Gait::Run), Leap, Turn, Go(340.0, Gait::Run), Do(Act::Skid, 0.9), Do(Act::Listen, 2.0)]),
+];
+/// It asks you for something. What that is says the picture over its head.
+pub const BEGS: &[Skit] = &[
+    (1.4, &[Do(Act::Meow, 1.6), Do(Act::Plead, 4.0), Do(Act::Meow, 1.6), Do(Act::Sit, 4.0)]),
+    (1.0, &[Do(Act::Plead, 3.6), Do(Act::Tilt, 2.4), Do(Act::Meow, 1.6), Do(Act::Sit, 4.0)]),
+    (0.8, &[Do(Act::Sit, 1.6), Do(Act::Meow, 1.6), Do(Act::Beckon, 2.6), Do(Act::Plead, 4.0)]),
+];
+/// In vain.
+pub const GIVES_UP: &[Skit] = &[(1.0, &[Do(Act::Chin, 5.0), Do(Act::Sleep, 60.0)]), (0.8, &[Do(Act::Loaf, 6.0), Do(Act::Sleep, 60.0)])];
+/// The bowl is empty, and it is not.
+pub const SATED: &[Skit] = &[
+    (1.6, &[Do(Act::Blink, 3.0), Do(Act::Wash, 4.6), Do(Act::Loaf, 9.0)]),
+    (1.2, &[Do(Act::Blep, 2.4), Do(Act::Bib, 3.6), Do(Act::Sleep, 40.0)]),
+    (1.0, &[Do(Act::Proud, 2.6), Do(Act::Wash, 4.6), Do(Act::Stretch, 2.2), Do(Act::Loaf, 8.0)]),
+];
+/// The rest is for later.
+pub const LEAVES: &[Skit] = &[(1.4, &[Do(Act::Blep, 2.0), Do(Act::Wash, 4.0), Do(Act::Sit, 5.0)]), (1.0, &[Do(Act::Blink, 2.6), Away, Go(70.0, Gait::Walk), Do(Act::Groom, 4.0)])];
+/// It has put a coin down for you.
+pub const BRINGS: &[Skit] = &[
+    (1.4, &[Do(Act::Sit, 1.2), Do(Act::Plead, 3.4), Do(Act::Meow, 1.6), Do(Act::Sit, 3.0)]),
+    (1.0, &[Do(Act::Proud, 2.0), Do(Act::Meow, 1.6), Do(Act::Blink, 3.0)]),
+    (0.8, &[Do(Act::Sit, 1.2), Do(Act::Meow, 1.6), Do(Act::Beckon, 2.6), Do(Act::Sit, 3.0)]),
+];
+/// It bites the hand, because it likes it. And licks it.
+pub const NIPS: &[Skit] =
+    &[(1.4, &[You, Do(Act::Swipe, 0.7), Do(Act::Kick, 1.4), Do(Act::Groom, 2.6), Do(Act::Blink, 3.0)]), (1.0, &[You, Do(Act::Swipe, 0.7), Do(Act::Wash, 2.6), Do(Act::Shy, 2.4)])];
+/// And that one was meant.
+pub const BITES: &[Skit] = &[
+    (1.4, &[You, Do(Act::Hiss, 1.2), Do(Act::Swipe, 0.8), Away, Go(210.0, Gait::Run), Do(Act::Sulk, 9.0)]),
+    (1.0, &[You, Do(Act::Swipe, 0.8), Do(Act::Hiss, 1.4), Away, Go(170.0, Gait::Run), Do(Act::Sulk, 9.0)]),
+];
+
 /// What a breed does that others rarely do. The house cat has a character for some of its coats, too. See `habits`.
 /// The menu over it is open. It waits there, right where it is.
 pub const WAITING: &[Skit] = &[
@@ -783,7 +861,6 @@ pub const EVERY: &[&[Skit]] = &[
     TADA,
     FOUND,
     POST,
-    BOWL,
     PANE,
     CHEST,
     BOB,
@@ -792,12 +869,11 @@ pub const EVERY: &[&[Skit]] = &[
     ROD,
     RUMMAGE,
     CARTON,
-    PORTRAIT,
-    FERN,
+    CLOSET,
+    POUF,
     DOLL,
     BALL,
-    TOWER,
-    DISH,
+    BRINGS,
     POKED,
     SHAKEN,
     OFFENDED,
@@ -858,6 +934,11 @@ pub const EVERY: &[&[Skit]] = &[
     CHARGED,
     SMASHED,
     INNOCENT,
+    TIRED_OF,
+    UNMOVED,
+    LAZES,
+    FLINCHES,
+    ZOOMIES,
 ];
 
 #[cfg(test)]
@@ -877,6 +958,17 @@ mod tests {
         for a in Act::ALL {
             assert!(seen.contains(a), "{a:?} never happens");
         }
+    }
+    #[test]
+    fn a_kitten_has_something_else_to_do() {
+        let later: Vec<Act> = Act::ALL.iter().copied().filter(|a| as_a_kitten(*a).is_some()).collect();
+        for a in &later {
+            let b = as_a_kitten(*a).unwrap();
+            // Nothing that it cannot do either, and nothing that needs more room.
+            assert!(as_a_kitten(b).is_none() && !goes(b), "{a:?} {b:?}");
+        }
+        assert!(MEMES.iter().all(|m| m.1.iter().any(|s| matches!(s, Do(a, _) if later.contains(a)))));
+        assert!((20..Act::ALL.len() / 3).contains(&later.len()), "{}", later.len());
     }
     #[test]
     fn no_two_breeds_are_alike() {

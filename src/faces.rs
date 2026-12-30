@@ -2,12 +2,14 @@
 //! playroom, or above the cat while there is no room, and stays until you close it.
 use crate::breed::{of, Who};
 use crate::cat::{self, Bit, Look};
+use crate::clock::HALF;
+use crate::dress::BARE;
 use crate::layer::Layer;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
 use crate::pose::{pose, Act};
 use crate::room::{Colours, DARK, FONT, ICONS, LIGHT, YARN};
 use crate::sheet;
-use crate::skits::{lasts, Gait};
+use crate::skits::{as_a_kitten, lasts, Gait};
 use crate::sys;
 use crate::world::World;
 use std::rc::Rc;
@@ -15,8 +17,8 @@ use windows::core::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 type Face = (Act, &'static str, &'static str);
-/// A tab each, with no more than twelve. Falling, landing and dangling are not here: for those you have to lift it.
-const ROWS: [(&str, &str, &[Face]); 10] = [
+/// A tab each. What does not fit into two rows is reached with the bar at the side. Falling, landing and dangling are not here: for those you have to lift it.
+const ROWS: [(&str, &str, &[Face]); 9] = [
     (
         "Feelings",
         "Cảm xúc",
@@ -166,9 +168,12 @@ const ROWS: [(&str, &str, &[Face]); 10] = [
             (Act::Polite, "Polite smile", "Cười gượng"),
             (Act::Shock, "Shocked", "Sốc"),
             (Act::Bongo, "Bongo cat", "Bongo cat"),
+            (Act::Drool, "Drooling", "Chảy dãi"),
+            (Act::Cough, "Coughing cat", "Mèo sặc"),
+            (Act::Ascend, "Ascended", "Thăng hoa"),
+            (Act::Load, "Loading", "Đang tải"),
         ],
     ),
-    ("Memes 2", "Meme 2", &[(Act::Drool, "Drooling", "Chảy dãi"), (Act::Cough, "Coughing cat", "Mèo sặc"), (Act::Ascend, "Ascended", "Thăng hoa"), (Act::Load, "Loading", "Đang tải")]),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,12 +187,18 @@ pub enum Pick {
 /// Around the card, for its shadow.
 pub const RIM: f32 = 12.0;
 const WIDE: f32 = 628.0;
-const HIGH: f32 = HEAD + 2.0 * CELL.1 + 12.0;
+const HIGH: f32 = HEAD + SEEN + 12.0;
 /// The tabs above the cats.
 const HEAD: f32 = 54.0;
 const CELL: (f32, f32) = (100.0, 94.0);
-/// Cats in a row, and so in two rows at most twelve.
+/// Cats in a row.
 const COLS: usize = 6;
+/// So much of them is seen at once: two rows.
+const SEEN: f32 = 2.0 * CELL.1;
+/// Where the cats are.
+const SHELF: Box2 = bx(RIM, RIM + HEAD, WIDE, SEEN);
+/// The bar at their right. All of the edge there takes hold of it, not only what is seen of it.
+const RAIL: Box2 = bx(RIM + WIDE - 14.0, RIM + HEAD, 14.0, SEEN);
 const CLOSE: Box2 = bx(RIM + WIDE - 42.0, RIM + 12.0, 30.0, 30.0);
 /// Seconds until it is all there.
 const GROWS: f32 = 0.13;
@@ -197,8 +208,19 @@ const BATCH: usize = 4;
 fn cell(i: usize) -> Box2 {
     bx(RIM + 14.0 + (i % COLS) as f32 * CELL.0, RIM + HEAD + (i / COLS) as f32 * CELL.1, CELL.0, CELL.1)
 }
+/// How far down this tab goes.
+fn depth(tab: usize) -> f32 {
+    (ROWS[tab].2.len().div_ceil(COLS) as f32 * CELL.1 - SEEN).max(0.0)
+}
+/// The part of the bar that you pull, once the tab has gone `down` so far. None where everything is seen anyway.
+fn knob(tab: usize, down: f32) -> Option<Box2> {
+    let most = depth(tab);
+    let (top, all) = (RAIL.y + 4.0, RAIL.h - 8.0);
+    let high = all * SEEN / (SEEN + most);
+    (most > 0.0).then(|| bx(RAIL.x + 3.0, top + (all - high) * down / most, 5.0, high))
+}
 /// Everything to click: the tabs, the cats of this one, and last the button that closes the card.
-fn spots(tab: usize, vi: bool) -> Vec<(Box2, Pick)> {
+fn spots(tab: usize, vi: bool, down: f32) -> Vec<(Box2, Pick)> {
     let mut x = RIM + 14.0;
     let tabs = ROWS.iter().enumerate().map(|(i, row)| {
         // Some letters are wider than the others.
@@ -208,7 +230,7 @@ fn spots(tab: usize, vi: bool) -> Vec<(Box2, Pick)> {
         x += wide;
         (bx(from, RIM + 12.0, wide, 30.0), Pick::Tab(i))
     });
-    let cats = ROWS[tab].2.iter().enumerate().map(|(i, f)| (cell(i), Pick::Show(f.0)));
+    let cats = ROWS[tab].2.iter().enumerate().map(|(i, f)| (bx(cell(i).x, cell(i).y - down, CELL.0, CELL.1), Pick::Show(f.0)));
     tabs.chain(cats).chain([(CLOSE, Pick::Close)]).collect()
 }
 /// The spot after `i` for this key.
@@ -253,6 +275,10 @@ pub fn beside(w: &World, over: Area, size: (f32, f32)) -> (f32, f32) {
 struct View {
     tab: usize,
     breed: Who,
+    /// See `diary::youth`.
+    young: f32,
+    /// Some of it only comes later.
+    kitten: bool,
     /// What the cat on the bar is doing.
     act: Act,
     vi: bool,
@@ -260,6 +286,10 @@ struct View {
     focus: Option<usize>,
     /// So many cats are painted already.
     upto: usize,
+    /// How far down it is, in whole dots.
+    down: f32,
+    /// The bar is under the pointer or in the hand.
+    bar: bool,
     dark: bool,
 }
 
@@ -274,7 +304,13 @@ pub struct Faces {
     open: bool,
     /// The tab stays the same the next time.
     tab: usize,
+    /// How far down it is, and where it is going.
+    down: f32,
+    aim: f32,
+    /// You hold the bar, so far below its upper end.
+    pull: Option<f32>,
     vi: bool,
+    kitten: bool,
     age: f32,
     /// Since the pointer came to this cat.
     since: f32,
@@ -284,8 +320,8 @@ pub struct Faces {
 }
 impl Faces {
     pub fn new(studio: &Rc<Studio>, class: PCWSTR) -> Result<Faces> {
-        let layer = Layer::new(studio, class, w!("Purrch expressions"))?;
-        Ok(Faces { layer, at: (0.0, 0.0), k: 1.0, room: None, mouse: (-9.0, -9.0), focus: None, open: false, tab: 0, vi: false, age: 0.0, since: 0.0, upto: 0, shown: None, before: 0 })
+        let layer = Layer::new(studio, class, w!("Catio expressions"))?;
+        Ok(Faces { layer, at: (0.0, 0.0), k: 1.0, room: None, mouse: (-9.0, -9.0), focus: None, open: false, tab: 0, down: 0.0, aim: 0.0, pull: None, vi: false, kitten: false, age: 0.0, since: 0.0, upto: 0, shown: None, before: 0 })
     }
     pub fn mine(&self, h: isize) -> bool {
         h == self.layer.hwnd.0 as isize
@@ -294,7 +330,7 @@ impl Faces {
         self.open
     }
     pub fn moving(&self) -> bool {
-        self.age < GROWS || self.upto < ROWS[self.tab].2.len()
+        self.age < GROWS || self.upto < ROWS[self.tab].2.len() || self.down != self.aim
     }
     /// Does it have the keyboard?
     pub fn listens(&self) -> bool {
@@ -309,6 +345,7 @@ impl Faces {
     pub fn open(&mut self, w: &World, (room, cat): Around) {
         (self.k, self.room, self.at) = (w.k, room, place(w, room.unwrap_or(cat)));
         (self.mouse, self.focus, self.open, self.age, self.upto, self.shown) = ((-9.0, -9.0), None, true, 0.0, 0, None);
+        (self.down, self.pull) = (self.aim, None);
         self.before = sys::front();
     }
     pub fn close(&mut self) {
@@ -316,19 +353,45 @@ impl Faces {
             return;
         }
         let had = self.listens();
-        self.open = false;
+        (self.open, self.pull) = (false, None);
         self.layer.hide();
         if had {
             sys::to_front(self.before);
         }
     }
     fn over(&self) -> Option<usize> {
-        spots(self.tab, self.vi).iter().position(|s| s.0.has(self.mouse.0, self.mouse.1))
+        let (x, y) = self.mouse;
+        // Nothing of a cat is there above or below the shelf.
+        spots(self.tab, self.vi, self.down).iter().position(|s| s.0.has(x, y) && (SHELF.has(x, y) || !matches!(s.1, Pick::Show(_)))).filter(|_| self.pull.is_none())
+    }
+    fn at_bar(&self) -> bool {
+        self.pull.is_some() || (depth(self.tab) > 0.0 && RAIL.has(self.mouse.0, self.mouse.1))
+    }
+    /// The bar goes where the pointer is.
+    fn drag(&mut self) {
+        let (Some(by), Some(k)) = (self.pull, knob(self.tab, 0.0)) else { return };
+        let most = depth(self.tab);
+        self.down = ((self.mouse.1 - by - k.y) / (RAIL.h - 8.0 - k.h) * most).clamp(0.0, most);
+        self.aim = self.down;
+    }
+    /// You have hold of the bar.
+    pub fn held(&self) -> bool {
+        self.pull.is_some()
+    }
+    pub fn let_go(&mut self) {
+        self.pull = None;
+    }
+    /// The wheel over it, in notches: a row each.
+    pub fn wheel(&mut self, much: f32) {
+        if self.pull.is_none() {
+            self.aim = (self.aim - much * CELL.1).clamp(0.0, depth(self.tab));
+        }
     }
     /// True over something to click.
     pub fn mouse(&mut self, x: i32, y: i32) -> bool {
         let was = self.over();
         self.mouse = (x as f32 / self.k, y as f32 / self.k);
+        self.drag();
         let now = self.over();
         if was != now {
             (self.since, self.focus) = (0.0, None);
@@ -339,14 +402,26 @@ impl Faces {
         self.mouse = (-9.0, -9.0);
     }
     pub fn press(&mut self) -> Option<Pick> {
+        if let Some(k) = knob(self.tab, self.down).filter(|_| self.at_bar()) {
+            // Beside the part to pull, that comes to the pointer.
+            let by = self.mouse.1 - k.y;
+            self.pull = Some(if (0.0..k.h).contains(&by) { by } else { k.h / 2.0 });
+            self.drag();
+            return None;
+        }
         self.pick(self.over()?)
     }
     /// What the program has to do about it. Another tab is not its business.
     fn pick(&mut self, i: usize) -> Option<Pick> {
-        let p = spots(self.tab, self.vi).get(i)?.1;
-        let Pick::Tab(tab) = p else { return Some(p) };
+        let p = spots(self.tab, self.vi, 0.0).get(i)?.1;
+        let tab = match p {
+            // It is too small for that.
+            Pick::Show(a) if self.kitten && as_a_kitten(a).is_some() => return None,
+            Pick::Tab(tab) => tab,
+            _ => return Some(p),
+        };
         if tab != self.tab {
-            (self.tab, self.upto, self.since) = (tab, 0, 0.0);
+            (self.tab, self.upto, self.since, self.down, self.aim) = (tab, 0, 0.0, 0.0, 0.0);
         }
         None
     }
@@ -359,11 +434,17 @@ impl Faces {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => key,
             _ => return None,
         };
-        (self.focus, self.since) = (Some(self.focus.map_or(self.tab, |i| next(i, key, self.tab))), 0.0);
+        let i = self.focus.map_or(self.tab, |i| next(i, key, self.tab));
+        (self.focus, self.since) = (Some(i), 0.0);
+        if let Some(n) = i.checked_sub(ROWS.len()).filter(|n| *n < ROWS[self.tab].2.len()) {
+            // Whichever it is, it comes into sight.
+            let top = (n / COLS) as f32 * CELL.1;
+            self.aim = self.aim.clamp(top + CELL.1 - SEEN, top).clamp(0.0, depth(self.tab));
+        }
         None
     }
     /// Let time go by. `act` is what the cat does.
-    pub fn frame(&mut self, dt: f32, w: &World, (room, cat): Around, breed: Who, act: Act, vi: bool) {
+    pub fn frame(&mut self, dt: f32, w: &World, (room, cat): Around, (breed, young, kitten): (Who, f32, bool), act: Act, vi: bool) {
         if !self.open {
             return;
         }
@@ -371,8 +452,8 @@ impl Faces {
             // The room has come or gone.
             (self.k, self.room, self.at, self.shown) = (w.k, room, place(w, room.unwrap_or(cat)), None);
         }
-        self.vi = vi;
-        if self.shown.is_some_and(|s| s.breed != breed) {
+        (self.vi, self.kitten) = (vi, kitten);
+        if self.shown.is_some_and(|s| (s.breed, s.young) != (breed, young)) {
             self.upto = 0;
         }
         let grows = self.moving();
@@ -380,7 +461,17 @@ impl Faces {
         self.age += dt;
         self.since += dt;
         self.upto = (self.upto + BATCH).min(ROWS[self.tab].2.len());
-        let view = View { tab: self.tab, breed, act, vi, over: self.over(), focus: self.focus, upto: self.upto, dark: sys::dark() };
+        if self.down != self.aim {
+            let was = self.over();
+            self.down += (self.aim - self.down) * (1.0 - (-dt * 18.0).exp());
+            if (self.aim - self.down).abs() < 0.4 {
+                self.down = self.aim;
+            }
+            if was != self.over() {
+                self.since = 0.0;
+            }
+        }
+        let view = View { tab: self.tab, breed, young, kitten, act, vi, over: self.over(), focus: self.focus, upto: self.upto, down: (self.down * self.k).round() / self.k, bar: self.at_bar(), dark: sys::dark() };
         // Whoever is looked at moves.
         let lively = view.over.or(view.focus).and_then(|i| i.checked_sub(ROWS.len())).is_some_and(|i| i < ROWS[self.tab].2.len());
         if !(grows || lively || self.shown != Some(view)) {
@@ -401,9 +492,19 @@ impl Faces {
     /// As pictures, to look at while working on it.
     pub fn draw(dir: &str) -> Result<()> {
         let (w, h) = ((WIDE + 2.0 * RIM) * 1.25, (HIGH + 2.0 * RIM) * 1.25);
-        let all = View { tab: 0, breed: (0, 1), act: Act::Sit, vi: true, over: None, focus: None, upto: usize::MAX, dark: false };
+        let all = View { tab: 0, breed: (0, 1), young: 0.0, kitten: false, act: Act::Sit, vi: true, over: None, focus: None, upto: usize::MAX, down: 0.0, bar: false, dark: false };
+        let last = ROWS.len() - 1;
         let tabs = (0..ROWS.len()).map(|tab| (format!("vi-{tab}"), View { tab, over: Some(ROWS.len() + 2), ..all }));
-        let more = [("vi-dark", View { breed: (0, 0), act: Act::Wave, dark: true, over: Some(3), ..all }), ("en", View { tab: 2, breed: (0, 4), vi: false, focus: Some(ROWS.len() + 4), ..all })];
+        let more = [
+            ("vi-dark", View { breed: (0, 0), act: Act::Wave, dark: true, over: Some(3), ..all }),
+            ("vi-half", View { tab: last, down: 40.0, bar: true, ..all }),
+            ("vi-down", View { tab: last, down: depth(last), act: Act::Ascend, ..all }),
+            ("vi-down-dark", View { tab: last, down: depth(last), over: Some(ROWS.len() + 14), dark: true, ..all }),
+            ("vi-kitten", View { young: 1.0, kitten: true, over: Some(ROWS.len() + 2), ..all }),
+            ("vi-kitten-dark", View { tab: 1, young: 1.0, kitten: true, over: Some(ROWS.len() + 4), dark: true, ..all }),
+            ("vi-kitten-memes", View { tab: last, young: 1.0, kitten: true, over: Some(ROWS.len() + 1), ..all }),
+            ("en", View { tab: 2, breed: (0, 4), vi: false, focus: Some(ROWS.len() + 4), ..all }),
+        ];
         for (name, view) in tabs.chain(more.map(|m| (m.0.to_string(), m.1))) {
             sheet::png(&format!("{dir}/faces-{name}.png"), w as u32, h as u32, 1.0, Some(0x5f8f86), |pen| pen.at(0.0, 0.0, 1.25, |pen| paint(pen, &view, 0.6)))?;
         }
@@ -435,7 +536,7 @@ fn paint(pen: &Pen, v: &View, since: f32) {
 
     let looked = v.over.or(v.focus);
     let cats = ROWS[v.tab].2;
-    for (i, (r, what)) in spots(v.tab, v.vi).into_iter().enumerate() {
+    for (i, (r, what)) in spots(v.tab, v.vi, v.down).into_iter().enumerate() {
         let on = looked == Some(i);
         match what {
             Pick::Tab(t) => {
@@ -453,8 +554,10 @@ fn paint(pen: &Pen, v: &View, since: f32) {
             }
             Pick::Show(act) => {
                 let n = i - ROWS.len();
-                if n < v.upto {
-                    tile(pen, v, c, r, &cats[n], on.then_some(since), act == v.act);
+                if n < v.upto && r.y < SHELF.bottom() && r.bottom() > SHELF.y {
+                    let it = |pen: &Pen| tile(pen, v, c, r, &cats[n], on.then_some(since), act == v.act);
+                    // Only what goes up and down is cut off anywhere.
+                    if depth(v.tab) > 0.0 { pen.within(SHELF, it) } else { it(pen) }
                 }
             }
             Pick::Close => {
@@ -465,9 +568,14 @@ fn paint(pen: &Pen, v: &View, since: f32) {
             }
         }
         if v.focus == Some(i) {
-            let q = if matches!(what, Pick::Show(_)) { 13.0 } else { 15.0 };
-            pen.round_edge(bx(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), q - 1.0, 2.0, ink(YARN));
+            let cat = matches!(what, Pick::Show(_));
+            let ring = |pen: &Pen| pen.round_edge(bx(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), if cat { 12.0 } else { 14.0 }, 2.0, ink(YARN));
+            if cat { pen.within(SHELF, ring) } else { ring(pen) }
         }
+    }
+    if let Some(k) = knob(v.tab, v.down) {
+        pen.round_box(bx(k.x, RAIL.y + 4.0, k.w, RAIL.h - 8.0), k.w / 2.0, ink(c.track));
+        pen.round_box(k, k.w / 2.0, if v.bar { ink(c.dim) } else { Ink(c.dim, 0.5) });
     }
 }
 /// One cat and its name. `since`: how long you have been looking at it. `now`: the one on the bar does this.
@@ -491,7 +599,8 @@ fn tile(pen: &Pen, v: &View, c: &Colours, r: Box2, face: &Face, since: Option<f3
         t = since % lasts(act);
         stride = Gait::ALL.into_iter().find(|g| g.act() == act).map_or(0.0, |g| t * g.speed().0 / g.speed().1);
     }
-    let look = Look { breed: of(v.breed), pose: pose(act, t, stride), t, face: 1.0, spin: 0.0, shadow: if now { 0.4 } else { 0.7 }, behind: act == Act::Peek, keep: since.is_none() };
+    let look =
+        Look { breed: of(v.breed), pose: pose(act, t, stride).aged(v.young), t, face: 1.0, spin: 0.0, shadow: if now { 0.4 } else { 0.7 }, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: since.is_none() };
     pen.at(x, y, 0.6, |pen| {
         cat::paint(pen, &look);
         if let Some((bit, at)) = floats(act) {
@@ -499,8 +608,17 @@ fn tile(pen: &Pen, v: &View, c: &Colours, r: Box2, face: &Face, since: Option<f3
             cat::bit(pen, bit, (at.0, at.1 - age * 14.0), 15.0, age);
         }
     });
-    let name = if v.vi { face.2 } else { face.1 };
-    pen.text(name, bx(r.x - 8.0, r.bottom() - 21.0, r.w + 16.0, 18.0), FONT, 11.5, if now { 650 } else { 400 }, Align::Center, ink(c.text));
+    let later = v.kitten && as_a_kitten(act).is_some();
+    if later {
+        // Pale, and with a lock on it.
+        pen.round_box(bx(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0), 13.0, Ink(if since.is_some() { c.track } else { c.card }, 0.62));
+        pen.oval(x + 27.0, y - 6.0, 10.0, 10.0, ink(c.dim));
+        pen.text("\u{E72E}", bx(x + 16.0, y - 17.0, 22.0, 22.0), ICONS, 10.0, 400, Align::Center, ink(c.card));
+    }
+    // Whoever looks closer is told when.
+    let when = if v.vi { format!("Từ {HALF} tháng tuổi") } else { format!("From {HALF} months on") };
+    let name = if later && since.is_some() { &when } else if v.vi { face.2 } else { face.1 };
+    pen.text(name, bx(r.x - 8.0, r.bottom() - 21.0, r.w + 16.0, 18.0), FONT, 11.5, if now { 650 } else { 400 }, Align::Center, ink(if later { c.dim } else { c.text }));
 }
 
 /// A face that smiles, about 18 units large. `back` is what lies behind it.
@@ -528,9 +646,15 @@ mod tests {
     #[test]
     fn everything_has_its_place() {
         for (tab, row) in ROWS.iter().enumerate() {
-            assert!(row.2.len() <= 2 * COLS, "{}", row.0);
             for vi in [true, false] {
-                let all = spots(tab, vi);
+                // The first two rows, and then the last two.
+                for down in [0.0, depth(tab)] {
+                    let seen: Vec<_> = spots(tab, vi, down).into_iter().filter(|s| s.0.y >= SHELF.y && matches!(s.1, Pick::Show(_))).collect();
+                    assert!(seen.iter().filter(|s| s.0.bottom() <= SHELF.bottom()).count() >= row.2.len().min(COLS + 1), "{tab}");
+                    assert!(seen.iter().all(|s| s.0.right() <= RAIL.x), "{tab}");
+                }
+                assert!(spots(tab, vi, depth(tab)).iter().all(|s| s.0.bottom() <= SHELF.bottom()), "{tab}");
+                let all: Vec<_> = spots(tab, vi, 0.0).into_iter().filter(|s| s.0.bottom() <= SHELF.bottom()).collect();
                 for (i, (a, _)) in all.iter().enumerate() {
                     assert!(a.x >= RIM && a.right() <= RIM + WIDE && a.y >= RIM && a.bottom() <= RIM + HIGH, "{tab} {i}");
                     assert!(all[i + 1..].iter().all(|(b, _)| a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y), "{tab} {i}");
@@ -539,15 +663,77 @@ mod tests {
         }
     }
     #[test]
+    fn the_bar_goes_from_one_end_to_the_other() {
+        for tab in 0..ROWS.len() {
+            let most = depth(tab);
+            assert_eq!(knob(tab, 0.0).is_some(), ROWS[tab].2.len() > 2 * COLS);
+            let (Some(a), Some(b)) = (knob(tab, 0.0), knob(tab, most)) else { continue };
+            assert!(a.y >= RAIL.y && b.bottom() <= RAIL.bottom() && b.y > a.y + 10.0 && a.h > 20.0);
+        }
+    }
+    /// By the wheel, by the bar and with the keys: whatever is up there or down there can be clicked.
+    #[test]
+    fn all_memes_can_be_reached() {
+        let w = World { k: 1.25, ..sample() };
+        let tab = ROWS.len() - 1;
+        let mut f = Faces::new(&Studio::new().unwrap(), w!("Static")).unwrap();
+        f.open(&w, (None, (900.0, 900.0, 1000.0, 1000.0)));
+        f.pick(tab);
+        let to = |f: &mut Faces, x: f32, y: f32| f.mouse((x * 1.25).round() as i32, (y * 1.25).round() as i32);
+        let lower = cell(COLS + 2);
+        let (x, y) = (lower.x + 50.0, lower.y + 40.0);
+        to(&mut f, x, y);
+        assert_eq!(f.press(), Some(Pick::Show(ROWS[tab].2[COLS + 2].0)));
+        f.wheel(-5.0);
+        assert!(f.moving() && f.aim == depth(tab));
+        f.down = f.aim;
+        assert_eq!(f.press(), Some(Pick::Show(Act::Ascend)));
+        // Under the tabs nothing is clicked that is not seen there.
+        to(&mut f, x, RIM + HEAD - 4.0);
+        assert_eq!(f.press(), None);
+        // Hold the bar, and pull it up and far beyond.
+        let k = knob(tab, f.down).unwrap();
+        to(&mut f, k.x + 2.0, k.bottom() - 5.0);
+        assert!(f.press().is_none() && f.held() && f.down > depth(tab) - 1.0);
+        to(&mut f, x, k.bottom() - 25.0);
+        assert!(f.down > 0.0 && f.down < depth(tab) && f.over().is_none());
+        to(&mut f, x, -500.0);
+        f.let_go();
+        assert!(f.down == 0.0 && !f.held());
+        // The keys bring it into sight.
+        f.focus = Some(ROWS.len() + COLS);
+        f.key(VK_DOWN);
+        assert_eq!((f.focus, f.aim), (Some(ROWS.len() + 2 * COLS), depth(tab)));
+        // Another tab begins at its top, and one that is short stays there.
+        f.pick(0);
+        f.wheel(-1.0);
+        assert_eq!((f.down, f.aim), (0.0, 0.0));
+    }
+    #[test]
+    fn a_kitten_cannot_be_asked_for_everything() {
+        let mut f = Faces::new(&Studio::new().unwrap(), w!("Static")).unwrap();
+        for kitten in [true, false] {
+            f.kitten = kitten;
+            for (tab, row) in ROWS.iter().enumerate() {
+                f.pick(tab);
+                for (i, face) in row.2.iter().enumerate() {
+                    let free = !kitten || as_a_kitten(face.0).is_none();
+                    assert_eq!(f.pick(ROWS.len() + i), free.then_some(Pick::Show(face.0)), "{:?}", face.0);
+                }
+                assert_eq!(f.pick(ROWS.len() + row.2.len()), Some(Pick::Close));
+            }
+        }
+    }
+    #[test]
     fn the_keys_reach_everything() {
         for tab in 0..ROWS.len() {
-            let n = spots(tab, true).len();
+            let n = spots(tab, true, 0.0).len();
             for i in 0..n {
                 assert_eq!(next(next(i, VK_RIGHT, tab), VK_LEFT, tab), i);
                 assert!(next(i, VK_UP, tab) < n && next(i, VK_DOWN, tab) < n);
                 // Down and down again leads back to the tabs.
                 let mut j = i;
-                assert!((0..3).any(|_| {
+                assert!((0..4).any(|_| {
                     j = next(j, VK_DOWN, tab);
                     j == tab
                 }));

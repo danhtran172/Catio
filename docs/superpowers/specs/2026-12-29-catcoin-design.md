@@ -1,0 +1,209 @@
+# Catcoin
+
+Trạng thái: đã duyệt. Cả bốn bước đã có trong code, chưa commit. Bổ sung cho [bản thiết kế nuôi mèo](2026-12-29-phong-nuoi-design.md), thuộc đợt 2.
+
+## Mục tiêu
+
+- Có một loại xu để mua **trang phục** và **đồ trang trí**. Không mua được gì khác.
+- Xu đến từ chính con mèo: nó tha về cho bạn. Chăm mèo không phải là việc làm công ăn lương, nên không thao tác chăm nào trả xu.
+- Không phạt, không điểm danh, không mất xu, không tiền thật.
+
+## Kiếm
+
+| Nguồn | Được | Nhịp |
+|---|---|---|
+| Mèo tha về | 3 xu | Khoảng 30 phút một lần |
+| Bếp | 2 xu | 20 phút mới có một lần |
+| Cứ 1 giờ app chạy | 20 xu | Mèo tha về thành một cọc |
+| Tình cảm lên một mức mới | 20 xu | Mèo tha về thành một cọc, mỗi mức một lần cho mỗi con |
+| Sinh nhật mèo (ẩn) | 200 xu | Mỗi năm một lần, đúng ngày đón mèo về, tính theo lịch ngoài đời chứ không theo tuổi mèo. Hôm đó không mở app thì lần mở sau vẫn có. Mèo lẳng lặng tha về một cọc, không chỗ nào trong app báo trước |
+| Lần đầu có catcoin | 30 xu | Một lần, đủ mua một món rẻ. Người đang dùng bản cũ cũng được |
+
+### Mèo tha về
+
+Có một đồng hồ ẩn đếm tới 30 phút. Đếm xong thì mèo **có xu để tha**, và nó tha về ở lần xuất hiện lại gần nhất:
+
+- Nó vừa chui ra từ sau icon, sau khi đã khuất hẳn.
+- Quá 2 phút không có dịp nào thì nó tự chạy ra góc trái, khuất 5 đến 8 giây rồi về.
+
+Về tới nơi, nó ngậm xu đi lại gần con trỏ, thả xuống thanh, ngồi nhìn bạn kèm hình đồng xu trên đầu.
+
+**Đồng hồ chạy nhanh hay chậm** theo mức tình cảm:
+
+| Mức | Tốc độ | Xu mỗi giờ |
+|---|---|---|
+| Dè chừng, Quen mặt | × 0,75 | 4,5 |
+| Tin bạn | × 1 | 6 |
+| Quấn bạn trở lên | × 1,25 | 7,5 |
+
+**Lanh lẹ** nhân thêm vào đó. Mỗi món ăn làm mèo lanh lẹ thêm, thang 100: hạt khô 5, hạt trộn cá 10, pate gà 15, pate cá ngừ 25, cá nục 35, cá hồi 50. Lanh lẹ 100 thì đồng hồ chạy × 1,5, lanh lẹ 0 thì × 1 như bảng trên. Thức 1 giờ thì còn một nửa, ngủ thì chậm một nửa. Nhờ vậy mỗi món giữ mèo ở một mức riêng: ăn toàn hạt khô khoảng 6, toàn cá hồi khoảng 62. Cho ăn không ra xu, chỉ làm mèo tìm nhanh hơn, và mèo ăn hạt khô không bị thiệt so với trước.
+
+**Đồng hồ đứng yên** khi app tắt, mèo ngủ sâu, đói hoặc khát hẳn, đang cọc, hoặc đã có 3 cọc xu nằm chờ.
+
+Mèo chỉ đi tha khi bạn còn ở máy (chuột hoặc phím trong 60 giây gần nhất), không có app toàn màn hình, và nó không đang bận ăn, xin hay chơi. Chưa đủ điều kiện thì nó đợi, xu không mất.
+
+### Xu nằm trên thanh
+
+- Tối đa **3 cọc**. Xu không biến mất, tắt app mở lại vẫn còn.
+- Bấm một cọc thì xu bay về chân mèo, hiện "+3" trong chốc lát. Không cần bấm trúng: vùng bấm rộng hơn hình 6 px mỗi bên.
+- Mèo không ăn, không đá, không giẫm bay xu.
+- Cọc nằm trên thanh, không đè lên icon của app. Bấm chỗ khác vẫn đi xuyên qua như cũ.
+
+### Bếp
+
+20 phút một lần, lượt nấu kế tiếp có xu. Trò nào cũng vậy: **làm trọn tới phần cuối cùng thì có xu**, đồng xu nằm ngay ở phần cuối đó trên thanh phần thưởng.
+
+- Hụt thì đồng xu vẫn còn cho lượt sau, nhưng lượt nấu đã mất như bình thường.
+- **Tủ lạnh đầy vẫn vào bếp được nếu đang có xu.** Phần ăn dư thì bỏ, thẻ ghi rõ trước khi chơi. Nếu không có luật này, mèo chỉ ăn khoảng một phần mỗi giờ nên tủ luôn đầy và nguồn này gần như không dùng được.
+
+### Vì sao mỗi giờ một cọc
+
+Trước đây sinh nhật là mỗi 12 giờ app, ra khoảng 17 xu mỗi giờ, hơn một nửa tổng số xu, và giá món đồ tính theo đó. Từ 30/12/2026 sinh nhật theo lịch ngoài đời, một năm một lần, nên cọc 20 xu chuyển từ mỗi 8 giờ sang mỗi giờ để bù lại. Giá món đồ giữ nguyên. Lúc ngủ sâu không đếm.
+
+## Tiêu
+
+### Trang phục
+
+Mỗi chỗ 18 món, giá từ 10 đến 30 xu. 30 xu lúc đầu mua được một món bất kỳ, hoặc ba món đơn giản. Món sang nhất như vương miện hay áo phi hành gia là 30 xu, nên một lần sinh nhật mua được ít nhất sáu món.
+
+| Đầu | Giá | | Cổ | Giá | | Thân | Giá |
+|---|---|---|---|---|---|---|---|
+| Nón len | 10 | | Vòng chuông | tặng sẵn | | Áo len | 20 |
+| Mũ rơm | 15 | | Khăn quàng | 10 | | Áo sọc | 15 |
+| Nơ | 10 | | Nơ cổ | 10 | | Áo choàng | 25 |
+| Vương miện | 30 | | Huy chương | 20 | | Áo hoodie | 15 |
+| Mũ phù thủy | 25 | | Ngọc trai | 30 | | Áo mưa | 15 |
+| Mũ Noel | 15 | | Vòng hoa lei | 15 | | Áo khoác jean | 20 |
+| Nón sinh nhật | 10 | | Khăn tam giác | 10 | | Áo ca rô | 10 |
+| Mũ đầu bếp | 15 | | Cà vạt | 10 | | Áo Hawaii | 15 |
+| Mũ cao bồi | 20 | | Cổ bèo | 15 | | Áo phao | 20 |
+| Mũ lưỡi trai | 10 | | Yếm cá | 10 | | Áo yukata | 25 |
+| Mũ nồi | 10 | | Dây chuyền tim | 25 | | Áo gấm Tết | 25 |
+| Mũ ảo thuật | 25 | | Thẻ tên cá | 10 | | Váy ba lê | 20 |
+| Mũ Viking | 25 | | Vòng gai | 15 | | Áo ong | 25 |
+| Mũ ếch | 20 | | Máy ảnh | 25 | | Cánh thiên thần | 30 |
+| Mũ cướp biển | 25 | | Trăng sao | 25 | | Áo khủng long | 25 |
+| Vòng hoa | 15 | | Lá mùa thu | 15 | | Ba lô mèo | 20 |
+| Tai nghe | 25 | | Khăn lông vũ | 20 | | Áo phi hành gia | 30 |
+| Nón lá | 15 | | Túi bùa | 15 | | Mai rùa | 25 |
+
+Mua một lần, mọi con mèo đều mặc được. Đổi màu miễn phí. Đang mặc món nào thì lưu theo từng con.
+
+### Trang trí
+
+Mỗi chỗ trong phòng có thêm bốn kiểu để mua, tổng 36 kiểu, giá từ 10 đến 30 xu. Các kiểu ban đầu vẫn miễn phí.
+
+| Chỗ | Mua thêm |
+|---|---|
+| Tường | Trời sao 10, Mây trời 10, Ca rô vải 10, Cá nhỏ 15 |
+| Sàn | Xương cá 10, Chiếu tatami 15, Đá mài 10, Bãi cỏ 15 |
+| Rèm | Rèm ren 20, Rèm hạt 15, Rèm xếp 10, Rèm đèn 25 |
+| Thảm | Cá khô 10, Bông hoa 10, Đám mây 15, Dưa hấu 10 |
+| Tủ đồ | Tủ tai mèo 30, Tủ mây 20, Tủ sắt 20, Tủ hoàng gia 30 |
+| Trụ cào | Nấm 25, Anh đào 30, Lâu đài 30, Bánh kem 25 |
+| Tranh | Mặt trăng 10, Chân dung 20, Đồng hồ mèo 25, Dây ảnh 10 |
+| Đồ trên kệ | Bể cá 20, Mèo thần tài 20, Radio cổ 20, Nến và đèn lồng 10 |
+| Góc phòng | Đèn cây 20, Lều nhỏ 30, Máy hát 30, Máy kẹo 25 |
+
+- Mua một lần, đổi qua đổi lại lúc nào cũng được. Đổi màu miễn phí.
+- Món nào cũng có màu riêng lúc mới mua, tới khi bạn chọn màu cho chỗ đó.
+
+### Cửa hàng
+
+- Bấm số xu trên thẻ mèo, hoặc nút giỏ cạnh phòng, là vào cửa hàng.
+- Bên trái là các mục cho mèo và cho nhà, giữa là các món, bên phải là món đang xem.
+- Bấm một món thì thấy ngay trên mèo, hoặc trong hình phòng hiện tại của bạn ở khung bên phải, chưa mất xu. Món cho mèo thì mèo đứng trên bàn xoay, tự quay một vòng 9 giây để xem đủ 360 độ. Kéo để tự xoay, xoay tới đâu đứng lại tới đó. Phòng đang mở thì món đó cũng hiện thử trong phòng. Bấm Mua mới trừ xu và dùng luôn.
+- Trong thẻ trang trí, kiểu chưa mua có ghi giá, bấm vào thì mở cửa hàng đúng món đó.
+- Đồ đã mua ghi ở dòng `house` trong `purse.txt`.
+
+### Mất bao lâu
+
+Mua hết trang phục tốn 980 xu, mua hết trang trí tốn 660 xu, tổng 1.640 xu.
+
+| Cách chơi, mô phỏng bằng `life/days.rs` từ mức Tin bạn | Xu mỗi giờ | Hết tủ đồ | Hết tất cả |
+|---|---|---|---|
+| Vụng, 2 giờ ghé bếp một lần | 29 | 53 giờ app | 88 giờ app |
+| Bình thường, mỗi giờ một lần | 31 | 49 giờ app | 82 giờ app |
+| Siêng, 15 phút một lần | 32 | 48 giờ app | 80 giờ app |
+
+Số này đã gồm cọc 20 xu mỗi giờ và mỗi lần lên mức tình cảm, chưa gồm 200 xu sinh nhật mỗi năm.
+
+## Giao diện
+
+**Thẻ của mèo.** Ô Tủ đồ đã có trong khung Góc của mèo. Số xu nằm ở đầu thẻ, cạnh tên mèo, bấm vào thì mở Tủ đồ. Album mở từ mặt thông tin, chỗ 4 ảnh gần nhất, nên không cần ô riêng.
+
+**Thẻ Tủ đồ.** Thêm phần mua vào thẻ Trang phục đang có, gồm mèo nhìn thẳng bạn bên trái, ba hàng Đầu, Cổ, Thân. Bấm một hàng thì ra đủ món của bộ phận đó, cả món đã có lẫn món trong shop, kèm hàng màu. Mỗi phần có ba trang, 8 ô một trang, lật bằng hai nút mũi tên hoặc con lăn chuột. Nút mũi tên bên trái tên hoặc phím Esc quay lại ba hàng, đồ đang thử vẫn giữ. Đồ trang trí là trang thứ hai, tên Nhà cửa.
+
+- Số xu nằm cạnh tiêu đề thẻ.
+- **Món đã có:** bấm là mặc hoặc dùng ngay, bấm Không thì cởi.
+- **Món chưa có:** ghi giá. Bấm thì chỉ con mèo trong thẻ mặc thử, trên taskbar chưa đổi. Lúc đó dưới chân con mèo trong thẻ hiện nút **Mua nón len 60**. Mỗi chỗ thử được một món cùng lúc, nút Mua nói về món vừa bấm sau cùng. Bấm nút này mới mất xu, và món đó được mặc luôn.
+- Không đủ xu thì nút mờ đi, ghi "Còn thiếu 12 xu".
+- Đóng thẻ thì bỏ hết đồ đang thử.
+- Không bán lại, không hoàn xu. Mua phải qua hai lần bấm ở hai chỗ khác nhau nên khó mua nhầm.
+
+**Tên gọi:** "catcoin" trong cả hai ngôn ngữ, viết gọn là "xu" ở những chỗ hẹp. Tên hiển thị nằm một chỗ trong code để dễ đổi, vì nó trùng với một loại tiền mã hóa có thật.
+
+## Trong code
+
+| File | Việc |
+|---|---|
+| `purse.rs` mới | Toàn bộ luật: số xu, đồng hồ tha xu, đồng hồ bếp, mốc 8 giờ, món đã mua, mua hàng. Không biết gì về Windows |
+| `coin.rs` mới | Các cọc xu trên thanh: hình, vùng bấm, bay về chân mèo. |
+| `decor.rs` mới | Danh sách đồ trang trí, giá, món đang dùng |
+| `clock.rs` | Mọi con số ở phần Kiếm |
+| `dress.rs` | Thêm giá cho từng món |
+| `life/care.rs` | Chuyến đi tha xu. Ngậm xu về và thả |
+| `life.rs` | Chui ra từ sau icon thì tha xu về nếu đang có |
+| `qte.rs`, `arcade.rs` | Đồng xu trong ba trò |
+| `card.rs`, `glyphs.rs`, `tip.rs`, `words.rs` | Giá, mặc thử, nút Mua, trang Nhà cửa, số xu, hình đồng xu, nhãn |
+| `nest.rs`, `goods.rs`, `kitchen.rs`, `diorama.rs` | Nệm, bát, tủ lạnh, bếp kiểu khác. Hai món đồ đứng |
+| `config.rs` | Đọc và ghi `purse.txt` |
+
+**Lưu:** `purse.txt` là của chủ, dùng chung cho mọi con mèo, cùng kiểu `tên = giá trị` như các file kia. Trong đó có số xu, các đồng hồ, số cọc đang nằm, món đã mua, đồ trang trí đang dùng. Mức tình cảm cao nhất từng đạt nằm trong `care.txt` của từng con. Đồ đang mặc hiện nằm trong `settings.txt`, và chuyển sang file của từng con khi làm phần Đón mèo. Mua xong hoặc nhặt xong là ghi ngay. Dòng nào hỏng thì bỏ qua, không mất các dòng khác.
+
+File là chữ thường nên ai cũng sửa số xu được. Chấp nhận, vì chỉ ảnh hưởng máy của họ.
+
+**Mặc đồ đã xong.** Đồ vừa 16 giống ở 5 dáng và mọi tư thế. Mặc đủ ba món thì vẽ một hình trên taskbar mất 2,3 đến 3,4 ms, không mặc gì là 1,3 đến 2,0 ms, xù lông là 11 đến 16 ms. Đo bằng test `how_long`.
+
+**Có xu đã xong.** Chạy giả lập ba mức tình cảm, mỗi mức 5 giờ, đo được 4,2, 5,4 và 7,2 xu mỗi giờ, so với 4,5, 6 và 7,5 ở bảng trên. Phần hụt là lúc mèo chờ dịp để tha về. Hai chỗ làm rõ thêm so với bản duyệt:
+
+- Lúc mèo ngồi chờ bạn nhặt, con trỏ lao tới nhanh không làm nó giật mình. Bình thường thì có.
+- Đang ngậm xu mà có đồ chơi hay khách thì nó thả xu ngay tại chỗ.
+
+**Mua được đã xong.** Ba chỗ làm rõ thêm so với bản duyệt:
+
+- Món mèo đang mặc lúc mở app thì tính là đã có, vì trước đây mọi món đều miễn phí. Nhờ vậy hỏng `purse.txt` cũng không làm mèo mất đồ trên người.
+- Đổi màu cho món đang thử thì màu đó được nhớ, dù chưa mua.
+
+Không thêm thư viện nào.
+
+## Thứ tự làm
+
+1. **Mặc được đồ.** Đã xong, kèm thẻ Trang phục và pha màu.
+2. **Có xu.** Đã xong. `purse.rs`, mèo tha về, nhặt xu, xu ở bếp, số xu trên thẻ.
+3. **Mua được.** Đã xong. Thẻ Tủ đồ, mặc thử, mua trang phục.
+4. **Trang trí.** 36 kiểu cho phòng, tương tác, và cửa hàng.
+
+Mỗi bước chạy được riêng. Chưa xong bước 3 thì chưa phát hành, để không ai có xu mà không có chỗ tiêu. Bước 4 phát hành sau được.
+
+## Kiểm tra
+
+**Test tự động**
+
+- Tắt app, ngủ sâu, đói hẳn, đang cọc, đủ 3 cọc: đồng hồ đứng yên.
+- Sống thử nhiều giờ với ba con khác tính: số xu mỗi giờ khớp bảng trên, sai lệch trong khoảng 15%.
+- Cho ăn, vuốt, chải 500 lần không ra xu nào.
+- Mức tình cảm tụt rồi lên lại không được thưởng lần hai.
+- Không bao giờ âm xu, không mua được món đã có, mua không đủ xu thì không đổi gì.
+- Mặc thử rồi đóng thẻ: taskbar và file không đổi.
+- Bị xách giữa chừng thì xu vẫn còn cho lần sau.
+- Tủ đầy mà có xu thì vào bếp được, tủ vẫn đúng 10 phần.
+- Ghi rồi đọc lại giống hệt. File hỏng, file cũ không có `purse.txt` thì bắt đầu với 30 xu và vòng chuông.
+
+**Vẽ ra ảnh bằng `--draw`:** 54 món trên 16 giống và 5 dáng, cả khi ngủ, chạy, bị xách; cọc xu; thẻ Tủ đồ sáng và tối; mọi món trang trí.
+
+**Chạy thật trên taskbar:** một vòng tha về, nhặt, mua, mặc; tắt mở lại vẫn nhớ. Đo CPU khi mặc đủ 3 món, so với khi không mặc gì.
+
+## Không làm
+
+Bán lại, đổi tiền thật, quà hằng ngày, hộp may rủi, xu trong Công viên, mua đồ ăn hay lượt nấu bằng xu.

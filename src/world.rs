@@ -29,6 +29,10 @@ pub enum Spot {
     Chest,
     /// The box.
     Carton,
+    /// On top of the wardrobe.
+    Closet,
+    /// The beanbag.
+    Pouf,
 }
 impl Spot {
     /// Only its head looks out.
@@ -51,13 +55,12 @@ pub struct Den {
     pub x1: f32,
     /// Where it likes to be: in the middle of the rug.
     pub bed: f32,
-    /// The post to scratch, the bowl, the window, the chest, and the ball that hangs from the tree.
-    pub post: f32,
-    pub bowl: f32,
+    /// The window and the chest, and what is only there with a tree: the post to scratch, and the ball that hangs from it.
     pub pane: f32,
     pub chest: f32,
-    pub bob: f32,
-    pub perches: [Option<Perch>; 5],
+    pub post: Option<f32>,
+    pub bob: Option<f32>,
+    pub perches: [Option<Perch>; 6],
     /// What can be pushed around, in pixels of the desktop.
     pub loose: [Option<Seen>; COUNT],
 }
@@ -70,7 +73,7 @@ impl Den {
 /// The corner of the cat, with its cushion. See `nest`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nest {
-    /// Its middle, half its width, and how much higher one stands on it: less than nothing if it lies in the bar.
+    /// Its middle, half its width, and how much higher one stands on it.
     pub x: f32,
     pub half: f32,
     pub lift: f32,

@@ -33,6 +33,7 @@ fn v(p: P) -> Vector2 {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Align {
     Left,
+    Right,
     Center,
     /// In the middle, but from the top down.
     Below,
@@ -56,6 +57,14 @@ impl Studio {
             Ok(Rc::new(Studio { factory, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, round, formats: RefCell::default() }))
         }
     }
+    /// How wide and how high this will be, if no line may be wider than `most`.
+    pub fn measure(&self, s: &str, font: &'static str, size: f32, weight: u16, most: f32) -> (f32, f32) {
+        let s: Vec<u16> = s.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let of = |f: IDWriteTextFormat| unsafe { self.write.CreateTextLayout(&s, &f, most, 1000.0)?.GetMetrics(&mut m) };
+        let _ = self.format(font, size, weight, Align::Left).and_then(of);
+        (m.widthIncludingTrailingWhitespace, m.height)
+    }
     fn format(&self, font: &'static str, size: f32, weight: u16, align: Align) -> Result<IDWriteTextFormat> {
         let key = (font, (size * 8.0) as u32, weight, align);
         if let Some(f) = self.formats.borrow().get(&key) {
@@ -65,6 +74,7 @@ impl Studio {
             let f = self.write.CreateTextFormat(&HSTRING::from(font), None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
                 Align::Center | Align::Below => DWRITE_TEXT_ALIGNMENT_CENTER,
             })?;
             f.SetParagraphAlignment(if align == Align::Below { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
@@ -96,6 +106,12 @@ impl<'a> Pen<'a> {
     }
     pub fn at(&self, x: f32, y: f32, scale: f32, f: impl FnOnce(&Pen)) {
         self.with(Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: x, M32: y }, f);
+    }
+    /// Nothing of this is seen outside of `r`.
+    pub fn within(&self, r: Box2, f: impl FnOnce(&Pen)) {
+        unsafe { self.rt.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        f(self);
+        unsafe { self.rt.PopAxisAlignedClip() };
     }
     fn brush(&self, c: Ink) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.rt.CreateSolidColorBrush(&c.d2d(), None).ok() }
@@ -203,6 +219,10 @@ impl<'a> Pen<'a> {
         }
     }
     #[allow(clippy::too_many_arguments)]
+    /// How wide this will be.
+    pub fn wide(&self, s: &str, font: &'static str, size: f32, weight: u16) -> f32 {
+        self.studio.measure(s, font, size, weight, 4000.0).0
+    }
     pub fn text(&self, s: &str, r: Box2, font: &'static str, size: f32, weight: u16, align: Align, c: Ink) {
         let (Ok(f), Some(b)) = (self.studio.format(font, size, weight, align), self.brush(c)) else { return };
         let s: Vec<u16> = s.encode_utf16().collect();

@@ -1,8 +1,11 @@
 //! What the user chose, one `name = value` a line. A line that makes no sense is passed over.
 use crate::breed;
+use crate::dress::{Outfit, BARE};
 use crate::life::Mood;
 use crate::mind::Mind;
+use crate::purse::Purse;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -11,11 +14,11 @@ pub enum Lang {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    /// What you call it. Nothing: it has no name yet.
+    pub name: String,
     pub breed: usize,
     /// Which of its coats.
     pub coat: usize,
-    /// Height of the cat in units of the interface.
-    pub size: u32,
     pub right: bool,
     pub mood: Mood,
     pub hunts: bool,
@@ -25,27 +28,61 @@ pub struct Config {
     pub nest: bool,
     /// Behind the icons of the apps, not in front of them.
     pub hides: bool,
+    /// You look after it. If not, it only lives here: nothing changes for it, and there is no food, no clothes and no coins.
+    pub care: bool,
     /// Out while Smooth runs, away without it.
     pub follow: bool,
     /// `None` is the language of Windows.
     pub lang: Option<Lang>,
     /// The window with the breeds has been shown once.
     pub met: bool,
+    /// What it has on, and the colours of all its clothes.
+    pub wear: Outfit,
 }
-/// Tiny, small, medium and large.
-pub const SIZES: [u32; 4] = [32, 40, 54, 72];
+/// Height of a grown cat in units of the interface. There is only this one.
+pub const SIZE: f32 = 72.0;
 
 impl Default for Config {
     fn default() -> Config {
-        Config { breed: 0, coat: 0, size: SIZES[2], right: true, mood: Mood::Normal, hunts: true, guests: true, nest: true, hides: true, follow: false, lang: None, met: false }
+        Config {
+            name: String::new(),
+            breed: 0,
+            coat: 0,
+            right: true,
+            mood: Mood::Normal,
+            hunts: true,
+            guests: true,
+            nest: true,
+            hides: true,
+            care: true,
+            follow: false,
+            lang: None,
+            met: false,
+            wear: BARE,
+        }
+    }
+}
+
+static TEST: AtomicBool = AtomicBool::new(false);
+/// Started to try things out: nothing at the stove runs out, and it keeps away from the cat that is yours.
+pub fn testing() -> bool {
+    TEST.load(Relaxed)
+}
+/// From now on it is a test. The first time it takes over your settings, but lives in the other corner.
+pub fn test() {
+    let yours = Config::load();
+    TEST.store(true, Relaxed);
+    if !dir().join("settings.txt").exists() {
+        Config { name: "Test".into(), right: !yours.right, follow: false, met: true, ..yours }.save();
     }
 }
 
 pub fn dir() -> PathBuf {
-    match std::env::var_os("PURRCH_HOME") {
+    let home = match std::env::var_os("CATIO_HOME") {
         Some(p) => p.into(),
-        None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("Purrch"),
-    }
+        None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("Catio"),
+    };
+    if testing() { home.join("test") } else { home }
 }
 
 const MOODS: [(&str, Mood); 3] = [("calm", Mood::Calm), ("normal", Mood::Normal), ("lively", Mood::Lively)];
@@ -56,18 +93,21 @@ impl Config {
         let mut who = ("", "");
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
             match k {
+                "name" => c.name = v.into(),
                 "breed" => who.0 = v,
                 "coat" => who.1 = v,
-                "size" => c.size = v.parse().map_or(c.size, |n: u32| n.clamp(24, 160)),
                 "corner" => c.right = v != "left",
                 "mood" => c.mood = MOODS.iter().find(|m| m.0 == v).map_or(c.mood, |m| m.1),
                 "hunts" => c.hunts = v != "no",
                 "visitors" => c.guests = v != "no",
                 "cushion" => c.nest = v != "no",
                 "hides" => c.hides = v != "no",
+                "care" => c.care = v != "no",
                 "follow" => c.follow = v == "yes",
                 "language" => c.lang = [("en", Lang::En), ("vi", Lang::Vi)].iter().find(|l| l.0 == v).map(|l| l.1),
                 "met" => c.met = v == "yes",
+                "colours" => v.split_whitespace().for_each(|w| c.wear.read(w, false)),
+                "wears" => v.split_whitespace().for_each(|w| c.wear.read(w, true)),
                 _ => {}
             }
         }
@@ -77,22 +117,29 @@ impl Config {
     pub fn who(&self) -> breed::Who {
         (self.breed, self.coat)
     }
+    /// What it has on right now. The clothes of a cat that you do not look after stay in the wardrobe.
+    pub fn on(&self) -> Outfit {
+        if self.care { self.wear } else { BARE }
+    }
     pub fn write(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         format!(
-            "breed = {}\ncoat = {}\nsize = {}\ncorner = {}\nmood = {}\nhunts = {}\nvisitors = {}\ncushion = {}\nhides = {}\nfollow = {}\nlanguage = {}\nmet = {}\n",
+            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\nhunts = {}\nvisitors = {}\ncushion = {}\nhides = {}\ncare = {}\nfollow = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n",
+            self.name,
             breed::BREEDS[self.breed].id,
             breed::of(self.who()).id,
-            self.size,
             if self.right { "right" } else { "left" },
             MOODS.iter().find(|m| m.1 == self.mood).map_or("normal", |m| m.0),
             yes(self.hunts),
             yes(self.guests),
             yes(self.nest),
             yes(self.hides),
+            yes(self.care),
             yes(self.follow),
             self.lang.map_or("auto", |l| if l == Lang::Vi { "vi" } else { "en" }),
-            yes(self.met)
+            yes(self.met),
+            self.wear.write_dyes(),
+            self.wear.write()
         )
     }
     pub fn load() -> Config {
@@ -115,10 +162,52 @@ fn now() -> u64 {
 }
 /// What it remembers. It is a file of its own: the settings are yours, this is the cat's.
 pub fn mind() -> Option<Mind> {
-    std::fs::read_to_string(dir().join("mind.txt")).ok().and_then(|t| Mind::parse(&t, now()))
+    std::fs::read_to_string(dir().join("mind.txt")).ok().and_then(|t| Mind::parse(&t))
 }
 pub fn keep_mind(m: &Mind) {
     put("mind", &m.write(now()));
+}
+
+/// How it is, what lies about, and what is in the kitchen: `name = value` lines, each for whoever knows it.
+pub fn care() -> String {
+    std::fs::read_to_string(dir().join("care.txt")).unwrap_or_default()
+}
+/// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears.
+pub fn purse(on: &Outfit) -> Purse {
+    let mut p = Purse::parse(&std::fs::read_to_string(dir().join("purse.txt")).unwrap_or_default());
+    if p.keeps(on) {
+        keep_purse(&p);
+    }
+    p
+}
+pub fn keep_purse(p: &Purse) {
+    put("purse", &p.write());
+}
+pub fn keep_care(text: &str) {
+    put("care", text);
+}
+/// What the park knows you by again. See `park::line`.
+pub fn ticket() -> Option<String> {
+    let t = std::fs::read_to_string(dir().join("park.txt")).ok()?;
+    let t = t.trim();
+    (!t.is_empty() && t.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.~".contains(&c))).then(|| t.into())
+}
+pub fn keep_ticket(t: &str) {
+    put("park", t);
+}
+/// What you have been shown. See `guide`.
+pub fn lessons() -> String {
+    std::fs::read_to_string(dir().join("guide.txt")).unwrap_or_default()
+}
+pub fn keep_lessons(text: &str) {
+    put("guide", text);
+}
+/// The newest version you have been told about. See `update`.
+pub fn told() -> String {
+    std::fs::read_to_string(dir().join("update.txt")).unwrap_or_default()
+}
+pub fn keep_told(v: &str) {
+    put("update", v);
 }
 
 #[cfg(test)]
@@ -127,14 +216,34 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read() {
-        let c = Config { breed: 4, coat: 2, size: 54, right: false, mood: Mood::Lively, hunts: false, guests: false, nest: false, hides: false, follow: true, lang: Some(Lang::Vi), met: true };
+        let mut wear = BARE;
+        wear.wear(1, Some(4));
+        wear.paint(4, 0x123456);
+        wear.paint(8, 0x654321);
+        let c = Config {
+            name: "Mướp = Vàng".into(),
+            breed: 4,
+            coat: 2,
+            right: false,
+            mood: Mood::Lively,
+            hunts: false,
+            guests: false,
+            nest: false,
+            hides: false,
+            care: false,
+            follow: true,
+            lang: Some(Lang::Vi),
+            met: true,
+            wear,
+        };
         assert_eq!(Config::parse(&c.write()), c);
         assert_eq!(Config::parse(&Config::default().write()), Config::default());
     }
     #[test]
     fn nonsense_is_passed_over() {
-        assert_eq!(Config::parse("size = huge\nbreed = dragon\n???\nmood=angry"), Config::default());
-        assert_eq!(Config::parse("size = 9999").size, 160);
+        assert_eq!(Config::parse("breed = dragon\n???\nmood=angry"), Config::default());
+        // From before there was only one size.
+        assert_eq!(Config::parse("size = 32"), Config::default());
         // From before there were coats.
         assert_eq!(Config::parse("breed = calico").who(), breed::find("moggy", "calico"));
     }

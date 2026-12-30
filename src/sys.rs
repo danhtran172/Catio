@@ -13,7 +13,16 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub fn alt() -> bool {
     unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
 }
+#[cfg(test)]
+thread_local! {
+    /// A hand that is not yours, for a trial on the real bar.
+    pub static HAND: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
 pub fn pointer() -> (i32, i32) {
+    #[cfg(test)]
+    if let Some(p) = HAND.get() {
+        return p;
+    }
     let mut p = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
@@ -22,7 +31,28 @@ pub fn pointer() -> (i32, i32) {
 }
 /// Whether a button of the mouse is down, or was since the last call. Anywhere: the bar of Smooth never comes to the front.
 pub fn clicked() -> bool {
+    #[cfg(test)]
+    if HAND.get().is_some() {
+        return false;
+    }
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().fold(false, |any, b| any | (unsafe { GetAsyncKeyState(b.0 as i32) } != 0))
+}
+/// Whether this key, or this button of the mouse, is down right now.
+pub fn down(k: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(k.0 as i32) < 0 }
+}
+/// The window the pointer is on.
+pub fn under_pointer() -> isize {
+    let p = pointer();
+    unsafe { WindowFromPoint(POINT { x: p.0, y: p.1 }).0 as isize }
+}
+/// Where it is on the desktop.
+pub fn area(h: isize) -> (f32, f32, f32, f32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(HWND(h as _), &mut r);
+    }
+    (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32)
 }
 pub fn shift() -> bool {
     unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
@@ -51,15 +81,27 @@ pub fn seen(x: i32, y: i32, wide: i32) -> Option<u32> {
 }
 /// The window that has the keyboard.
 pub fn front() -> isize {
+    #[cfg(test)]
+    if HAND.get().is_some() {
+        return 1;
+    }
     unsafe { GetForegroundWindow().0 as isize }
 }
 pub fn to_front(h: isize) {
+    #[cfg(test)]
+    if HAND.get().is_some() {
+        return;
+    }
     unsafe {
         let _ = SetForegroundWindow(HWND(h as _));
     }
 }
 /// Seconds since anything was touched.
 pub fn idle() -> f32 {
+    #[cfg(test)]
+    if HAND.get().is_some() {
+        return 1.0;
+    }
     let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     unsafe {
         let _ = GetLastInputInfo(&mut l);
@@ -142,7 +184,7 @@ pub fn look() -> World {
             bottom: m.bottom as f32,
             islands: vec![],
             k,
-            covered: covered(&m),
+            covered: covered(&m) || locked(),
             den: None,
             nest: None,
             icons: vec![],
@@ -172,6 +214,11 @@ pub fn look() -> World {
     }
 }
 
+/// Nobody can see the cat: the screen is locked, or Windows asks for something on a screen of its own. Then nothing has to be painted.
+fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS).map(|d| CloseDesktop(d)).is_err() }
+}
 /// Is the window in front full screen on this one?
 fn covered(m: &RECT) -> bool {
     unsafe {
@@ -227,6 +274,24 @@ pub fn night() -> bool {
 pub fn hour() -> usize {
     unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as usize
 }
+/// The room has a day of its own: a whole one goes by while the clock on your wall goes on by one hour. Minutes since midnight in there.
+pub fn indoors() -> f32 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    room_time(t.wMinute, t.wSecond)
+}
+/// In steps of five minutes, twelve seconds and a half each, so that the hands do not have to be drawn all the time.
+fn room_time(minute: u16, second: u16) -> f32 {
+    ((minute * 60 + second) as f32 / 12.5).floor() * 5.0
+}
+/// Whether it is dark in the room at that time: from six in the evening to six in the morning, as outside.
+pub fn dark_indoors(time: f32) -> bool {
+    !(360.0..1080.0).contains(&time)
+}
+/// A number for this day that is larger for every later one.
+pub fn today() -> u32 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    (t.wYear as u32 * 12 + t.wMonth as u32) * 31 + t.wDay as u32
+}
 /// The lowest window of the bar: what is to be behind it goes below this.
 /// All windows of the bar of Smooth that can be seen.
 pub fn bars() -> Vec<HWND> {
@@ -258,7 +323,7 @@ pub fn vietnamese() -> bool {
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 pub fn autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"), RRF_RT_REG_SZ, None, None, None).is_ok() }
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Catio"), RRF_RT_REG_SZ, None, None, None).is_ok() }
 }
 /// The program in a line that starts one.
 fn program(line: &str) -> &str {
@@ -268,7 +333,7 @@ fn program(line: &str) -> &str {
 pub fn settle(first: bool) {
     let mut s = [0u16; 1024];
     let mut n = size_of_val(&s) as u32;
-    let there = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"), RRF_RT_REG_SZ, None, Some(s.as_mut_ptr() as _), Some(&mut n)).is_ok() };
+    let there = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Catio"), RRF_RT_REG_SZ, None, Some(s.as_mut_ptr() as _), Some(&mut n)).is_ok() };
     let line = String::from_utf16_lossy(&s[..(n as usize / 2).min(s.len())]);
     if first && !there || there && !std::path::Path::new(program(line.trim_end_matches('\0'))).exists() {
         set_autostart(true);
@@ -279,18 +344,29 @@ pub fn set_autostart(on: bool) {
         if on {
             let Ok(exe) = std::env::current_exe() else { return };
             let s: Vec<u16> = format!("\"{}\" --quiet\0", exe.display()).encode_utf16().collect();
-            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"), REG_SZ.0, Some(s.as_ptr() as _), s.len() as u32 * 2);
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("Catio"), REG_SZ.0, Some(s.as_ptr() as _), s.len() as u32 * 2);
         } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Purrch"));
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Catio"));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{dark_indoors, room_time};
+
+    /// An hour outside is a whole day in the room, half of it dark.
+    #[test]
+    fn a_day_in_the_room_takes_an_hour() {
+        assert_eq!([(0, 0), (5, 0), (15, 0), (30, 0), (45, 0), (59, 59)].map(|(m, s)| room_time(m, s)), [0.0, 120.0, 360.0, 720.0, 1080.0, 1435.0]);
+        let all: Vec<f32> = (0..3600).map(|s| room_time(s / 60, s % 60)).collect();
+        assert!(all.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 5.0));
+        assert_eq!(all.iter().filter(|t| dark_indoors(**t)).count(), 1800);
+        assert!([14, 45].iter().all(|m| dark_indoors(room_time(*m, 59))) && [15, 44].iter().all(|m| !dark_indoors(room_time(*m, 59))));
+    }
     #[test]
     fn it_reads_which_program_starts() {
-        assert_eq!(super::program("\"D:\\Apps\\[Some Apps]\\purrch.exe\" --quiet"), "D:\\Apps\\[Some Apps]\\purrch.exe");
-        assert_eq!(super::program("C:\\purrch.exe"), "C:\\purrch.exe");
+        assert_eq!(super::program("\"D:\\Apps\\[Some Apps]\\catio.exe\" --quiet"), "D:\\Apps\\[Some Apps]\\catio.exe");
+        assert_eq!(super::program("C:\\catio.exe"), "C:\\catio.exe");
     }
 }

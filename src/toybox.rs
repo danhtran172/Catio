@@ -76,7 +76,7 @@ pub struct Toybox {
 }
 impl Toybox {
     pub fn new(studio: &Rc<Studio>, class: PCWSTR) -> Result<Toybox> {
-        let layer = Layer::new(studio, class, w!("Purrch toys"))?;
+        let layer = Layer::new(studio, class, w!("Catio toys"))?;
         Ok(Toybox { layer, at: (0.0, 0.0), k: 1.0, room: None, mouse: (-9.0, -9.0), focus: None, open: false, age: 0.0, since: 0.0, shown: None, before: 0 })
     }
     pub fn mine(&self, h: isize) -> bool {
