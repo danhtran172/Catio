@@ -3065,7 +3065,7 @@ toured = yes");
         go(&mut a, 2.5);
         photo("06-eats", &a);
         go(&mut a, 6.0);
-        assert!(a.cat.needs.full > 0.6, "{}", a.cat.needs.full);
+        assert!(a.cat.needs.full > 0.3, "{}", a.cat.needs.full);
         photo("07-sated", &a);
         // At the stove.
         a.tend(card::Pick::Stove);

@@ -44,7 +44,7 @@ pub fn born(breed: &str) -> Pace {
 }
 /// And its age, in months: kittens are always hungry, old cats eat less and drink more.
 pub fn aged(months: f64) -> Pace {
-    const AT: [(f32, Pace); 5] = [(2.0, (1.5, 1.3)), (12.0, (1.1, 1.05)), (36.0, (1.0, 1.0)), (84.0, (0.9, 1.1)), (120.0, (0.8, 1.3))];
+    const AT: [(f32, Pace); 5] = [(2.0, (1.25, 1.2)), (12.0, (1.05, 1.05)), (36.0, (1.0, 1.0)), (84.0, (0.9, 1.1)), (120.0, (0.8, 1.3))];
     let m = (months as f32).clamp(AT[0].0, AT[4].0);
     let i = AT.iter().rposition(|a| a.0 <= m).unwrap_or(0).min(3);
     let ((a, p), (b, q)) = (AT[i], AT[i + 1]);
@@ -75,7 +75,7 @@ pub struct Body {
     pub shape: f32,
     /// How fit the life of the last hours has made it, from 0 to 1. It goes by how agile it was and how much it moved, and slowly. Nobody is told.
     pub fit: f32,
-    /// What it has eaten and not digested yet, and what has to come out again, in portions.
+    /// What it has eaten and not digested yet, and what has to come out again, in stomachs.
     eaten: f32,
     bowel: f32,
 }
@@ -107,7 +107,7 @@ impl Body {
         self.full -= used;
         let lean = ((self.shape - SLIM) / TRIM).clamp(0.0, 1.0);
         let spare = (self.rich - b.burns) * 0.6 + SLUGGISH * (USUAL - self.fit) - CARRIED * (self.shape - 2.0).max(0.0);
-        self.shape += used * worth * spare.clamp(-1.0, 1.0) * if spare < 0.0 { lean } else { 1.0 };
+        self.shape += used * EMPTIES / LIVES * worth * spare.clamp(-1.0, 1.0) * if spare < 0.0 { lean } else { 1.0 };
         // An empty stomach saves what it can.
         let moves = match toil {
             Toil::Run => RUNS,
@@ -186,7 +186,7 @@ impl Body {
         let more = f.fills() as f32 / 100.0 * part.max(0.0);
         self.rich = (self.rich * self.full + f.rich() * more) / (self.full + more).max(0.01);
         self.full += more;
-        self.eaten += part.max(0.0);
+        self.eaten += more;
         self.wet += f.wets() as f32 / 100.0 * part;
         self.agile += f.agile() as f32 / 100.0 * part.max(0.0);
         self.bound();
@@ -250,9 +250,9 @@ mod tests {
     #[test]
     fn it_gets_hungry_and_thirsty_and_slower_so_asleep() {
         let (mut a, mut z) = (Body::default(), Body::default());
-        pass(&mut a, 2.3 * HOUR, Toil::Rest);
-        pass(&mut z, 2.3 * HOUR, Toil::Sleep);
-        assert!(a.hunger() > HUNGRY && z.hunger() < 0.5 && a.thirst() > 0.8 && z.thirst() < 0.55, "{a:?} {z:?}");
+        pass(&mut a, 1.3 * HOUR, Toil::Rest);
+        pass(&mut z, 1.3 * HOUR, Toil::Sleep);
+        assert!(a.hunger() > HUNGRY && z.hunger() < 0.55 && a.thirst() > 0.8 && z.thirst() < 0.55, "{a:?} {z:?}");
         pass(&mut a, 2.0 * HOUR, Toil::Rest);
         assert!(a.starving());
     }
@@ -264,11 +264,11 @@ mod tests {
         assert!(crate::breed::BREEDS.iter().map(|b| born(b.id)).all(|p| (0.8..=1.3).contains(&p.0) && (0.8..=1.3).contains(&p.1)));
         // Kittens eat most, old cats least, and those drink more than one in its best years.
         let at = [0.0, 2.0, 7.0, 12.0, 24.0, 36.0].map(aged);
-        assert!(at.windows(2).all(|p| p[1].0 <= p[0].0 && p[1].1 <= p[0].1) && at[0] == (1.5, 1.3) && at[5] == (1.0, 1.0));
+        assert!(at.windows(2).all(|p| p[1].0 <= p[0].0 && p[1].1 <= p[0].1) && at[0] == (1.25, 1.2) && at[5] == (1.0, 1.0));
         assert!(aged(110.0).0 < aged(60.0).0 && aged(110.0).1 > aged(60.0).1 && aged(120.0) == aged(900.0));
         let after = |pace: Pace| {
             let mut b = Body::default();
-            (0..1080).for_each(|_| b.live(5.0, Toil::Rest, Build { pace, ..Build::default() }));
+            (0..720).for_each(|_| b.live(5.0, Toil::Rest, Build { pace, ..Build::default() }));
             b
         };
         let (calm, bare) = (after(born("british")), after(born("sphynx")));
@@ -293,7 +293,7 @@ mod tests {
         let mut b = Body::default();
         assert_eq!((b.agile, b.quick()), (0.0, 1.0));
         b.eat(Food::Salmon, 0.5);
-        assert!((b.agile - 0.25).abs() < 1e-4 && (b.quick() - 1.125).abs() < 1e-4);
+        assert!((b.agile - 0.11).abs() < 1e-4 && (b.quick() - 1.055).abs() < 1e-4);
         (0..9).for_each(|_| b.eat(Food::Salmon, 1.0));
         assert_eq!((b.agile, b.quick()), (1.0, FASTER));
         let mut z = b.clone();
@@ -323,23 +323,23 @@ mod tests {
     fn it_eats_what_it_has_room_for() {
         let at = |full: f32| Body { full, ..Body::default() };
         assert_eq!(at(0.2).wants(Food::Kibble), 1.0);
-        let some = at(0.85).wants(Food::Kibble);
+        let some = at(1.02).wants(Food::Kibble);
         assert!((0.2..0.8).contains(&some), "{some}");
         assert!(at(1.2).stuffed(Food::Kibble) && !at(1.2).stuffed(Food::Salmon) && at(1.6).stuffed(Food::Salmon));
     }
     #[test]
-    fn three_portions_too_many_are_one_shape() {
+    fn two_stomachs_too_much_are_almost_one_shape() {
         let mut b = Body { full: 1.0, ..Body::default() };
         for _ in 0..3 {
-            b.eat(Food::Kibble, 1.0);
+            (0..3).for_each(|_| b.eat(Food::Kibble, 1.0));
             pass(&mut b, 45.0 * MINUTE, Toil::Rest);
             // Without what it lived on meanwhile.
             b.full = 1.0;
         }
-        assert!((2.8..3.1).contains(&b.shape), "{b:?}");
+        assert!((2.7..3.1).contains(&b.shape), "{b:?}");
         // The belly is there at once.
         let mut b = Body { full: 1.0, ..Body::default() };
-        b.eat(Food::Kibble, 1.0);
+        (0..3).for_each(|_| b.eat(Food::Kibble, 1.0));
         assert!(b.looks() > 2.2);
     }
     #[test]
@@ -411,7 +411,7 @@ mod tests {
     #[test]
     fn hunger_does_not_make_it_slim_for_long() {
         let mut b = Body { full: 0.0, ..Body::default() };
-        pass(&mut b, 2.0 * HOUR, Toil::Rest);
+        pass(&mut b, STARVES, Toil::Rest);
         assert!(b.shape < 1.2 && b.fit < USUAL - 0.05, "{b:?}");
         let mut saves = Body { shape: 2.0, full: 1.0, agile: 0.0, ..b };
         let mut other = Body { fit: USUAL, ..saves.clone() };

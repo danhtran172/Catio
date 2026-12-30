@@ -65,23 +65,23 @@ The icon beside the *i* opens its photos, on a card of their own, six to a page 
 A slim row there tells it what to do: go home, nap, deep sleep, or one of its expressions. The same four are the *Actions* on the first side.
 
 - The **fridge** opens on a card. Choose, and the bowl is in your hand: the next click puts it down, and the cat comes.
-  A bowl on the bar is gone after 30 seconds, whether the cat takes any or not, and what was in it with it. What is still in your hand goes back into the fridge.
-  The fridge holds 10 portions, enough for a day and a night. Neither it nor the stove stands on the bar: there is only the card.
+  A bowl on the bar is gone after 30 seconds, whether the cat takes any or not, and what was in it with it. Only while the cat has been called away from it the time stands still. What is still in your hand goes back into the fridge.
+  The fridge holds 10 portions, enough for about five hours. Neither it nor the stove stands on the bar: there is only the card.
 - **Cook** at the **stove**. Every food has a little game of its own, about ten seconds long, and all six have one button that says what it does: click it, or press the space bar, at the right moment.
   Kibble: pour while the bag is in the green. Kibble with fish: take the food from the belt and leave the cucumbers. Chicken pâté: cut while the blade is in the green.
   Tuna pâté: hold to pull the lid, and let go in the green. Mackerel: pull at the `!`, never at the `?`. Salmon: press when it leaps into the net, and not when it goes by below.
   Right in the middle counts twice, and the wrong moment costs a second (`src/qte.rs`). Each food
   has goes of its own, from three for kibble to one for salmon. Won or lost, a go is used up, and it comes back after 15 minutes for kibble, 30 for kibble with fish, and one, three, five and eight hours for the others up to salmon. So there is always something to eat, and fish is a treat.
-- Point at a food, and beside the card stands how often it is there, when there is one more go, and what a whole portion of it gives, of 100: brown for the stomach, blue against thirst, purple for how agile it gets. They are the same for every cat. Tins and fish have water in them, dry food makes thirsty, and a bowl of water is 70.
+- Point at a food, and beside the card stands how often it is there, when there is one more go, and what a whole portion of it gives, of 100: brown for the stomach, blue against thirst, purple for how agile it gets. The better the food, the more it fills, from 20 for kibble to 50 for salmon. They are the same for every cat. Tins and fish have water in them, dry food makes thirsty, and a bowl of water is 70.
   How soon it is empty again depends on the cat: a sphynx or a kitten is hungry sooner than a Persian, and old cats eat less and drink more (`born` and `aged` in `src/body.rs`).
-- An **agile** cat finds coins faster, up to one and a half times. The better the food, the more agile it stays: half of it is gone after two hours and a bit awake, so on kibble alone it is hardly agile, and on good food it stays well up. Without it, it finds as many as ever, not fewer.
+- An **agile** cat finds coins faster, up to one and a half times. The better the food, the more agile it stays: half of it is gone after almost three hours awake, always more slowly than the stomach empties, so on kibble alone it is hardly agile, and on good food it stays well up. Without it, it finds as many as ever, not fewer.
 - A **kitten** finds only milk and porridge there, and neither ever runs out. From 3 months on, two hours after it has come, it eats what is cooked.
   Until then there is nothing at the stove but how long that will take. Then it is unlocked, and an arrow leads you through the first game, which waits until you begin (`src/guide.rs`).
 - Kibble you can cook from the beginning. Each of the **other dishes** is bought at the stove with a click, once and for all your cats: three coins for kibble with fish, four for the chicken, five for the tuna and the mackerel, six for the salmon (`DISHES` in `src/clock.rs`).
 - **Water** is in the fridge, below the food, and never runs out. It is in your hand at once, and so is the **comb**.
 - **Visitor** invites somebody, **go home** calls it to its cushion, and **nap** sends it there to sleep until it has slept enough.
 - **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely. Only a bowl on the bar does not wait for it.
-- Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about three portions too many for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
+- Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about two stomachs too much for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
 - Behind that is something nobody is told: how fit the life of the last hours has made it (`fit` in `src/body.rs`), from how agile it was and how much it ran and walked. One lazy afternoon does nothing. But fed on kibble alone, with nobody to play with, a cat gets chubby in about a day with Catio open, without a single portion too many, and stays there. Good food or a toy now and then keeps it just right, and brings it back. Calm breeds, lazy characters and old cats get fat sooner, large, bare and lively ones later, and a kitten needs a lot of it to grow. One that had to starve saves what it can, and gets fatter of its next meals. The numbers are in `src/clock.rs` (`FORGETS` to `GROWS`), and `cargo test weeks_with -- --ignored --nocapture` shows what comes of them.
 - The **wardrobe** has 54 things to wear, eighteen for each place: from a beanie, a wizard hat or a frog hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata or a turtle shell on its body.
   They are modelled in Blender (`art/hats.py`, `art/necks.py`, `art/coats.py`).
@@ -205,21 +205,23 @@ It answers to what has just happened, and to how bad that was (`src/temper.rs`).
 
 ## Its day
 
-It lives like a real cat, only three times as fast, and it sleeps less than one, so that you have more of it (`src/clock.rs`; the numbers are measured in `src/life/days.rs`):
+It lives like a real cat, only three times as fast, and it sleeps less than one, so that you have more of it. Hungry and thirsty it gets sooner still: about two hours after a full meal there is nothing left (`src/clock.rs`; the numbers are measured in `src/life/days.rs`):
 
 | | A real cat | Here |
 |---|---|---|
 | Awake at a time | about 50 minutes | about 25 |
 | Asleep at a time | a good hour | about 14 |
 | Asleep in all | 12 to 16 hours of 24 | a bit more than a third of the time |
-| Hungry after a meal | about 8 hours | a good two and a half |
-| Thirsty again | 5 to 6 hours | about 2 |
+| Hungry once it was full | about 8 hours | a good hour |
+| Thirsty again | 5 to 6 hours | a good hour |
 
 - **Sleepy**: it yawns, nods, its lids droop, it goes home and wants no games any more. A few minutes later it sleeps, sooner after a meal. What hour of the day it is makes no difference.
 - **Asleep**: it turns over now and then, dreams with twitching paws, and shows you its belly if it trusts you. Rested it gets up by itself, stretches, washes, and looks for something to do. A click, a stroke or a toy that it
   likes wakes it at any time, and if it is still sleepy it soon goes back to bed. Hunger and thirst wake it too, once the deepest sleep is over.
+- **Called away**: click it, stroke it, pick it up or show it a toy while it is on its way to its bowl or to its coins, and it does that first. Then it goes on with what it was about, and it is the same
+  with a wash, a game of its own, a walk or what it was asking you for. Only when it has to go out it does not stop for a toy (`puts_off` in `src/life.rs`).
 - **Hungry or thirsty**: it asks you, and in between it goes to where the bowl always stands, sniffs, and looks at you.
-- **After a meal**: a few minutes later it runs off the screen on the left to relieve itself, and is back within half a minute. Meanwhile a small bubble in that corner tells you what it is doing. There is nothing for you to clean up.
+- **After a meal**: every second or third time it runs off the screen on the left a few minutes later to relieve itself, and is back within half a minute. Meanwhile a small bubble in that corner tells you what it is doing. There is nothing for you to clean up.
 - A kitten is hungry sooner and sleeps more, and so does a lazy cat. Its card says when it is sleepy or asleep.
 
 ## A mind of its own

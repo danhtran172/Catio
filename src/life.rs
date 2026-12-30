@@ -159,6 +159,19 @@ struct Nook {
     shy: f32,
 }
 
+/// What it has got up for by itself. If something comes in between it is put off, and not forgotten: see `Cat::puts_off`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Urge {
+    /// To ask you for this.
+    Beg(Wish),
+    /// To wait where its bowl always is.
+    Await,
+    Wash,
+    Play,
+    /// To be with you.
+    Seek,
+    Stroll,
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Body {
     /// Behind the icon of an app. See `Nook`.
@@ -280,6 +293,8 @@ pub struct Cat {
     trip: Option<Trip>,
     /// What comes after this.
     plan: VecDeque<Step>,
+    /// What that is about, if it is about anything.
+    urge: Option<Urge>,
     /// The scenes it has played lately.
     lately: VecDeque<usize>,
     /// How many more islands before it goes home.
@@ -422,6 +437,7 @@ impl Cat {
             body: Body::Rest,
             trip: None,
             plan: VecDeque::new(),
+            urge: None,
             lately: VecDeque::new(),
             stops: 0,
             bored: 14.0,
@@ -672,8 +688,21 @@ impl Cat {
         self.plan = s.1.iter().map(|s| if stands { *s } else { s.on_all_fours() }).collect();
         (self.trip, self.left, self.aim, self.upset) = (None, 0.0, None, false);
     }
+    /// Something else comes in between. What it was about has to wait, and once it has nothing else to do it goes on with that.
+    fn puts_off(&mut self) {
+        match self.urge.take() {
+            Some(Urge::Beg(_)) => (self.care.asks, self.care.vain) = (0.0, self.care.vain.saturating_sub(1)),
+            Some(Urge::Await) => self.game.hoped = None,
+            Some(Urge::Wash) => self.itch = 0.0,
+            Some(Urge::Play) => self.alone = 0.0,
+            Some(Urge::Seek) => self.shyness = 0.0,
+            Some(Urge::Stroll) => self.bored = 0.0,
+            None => {}
+        }
+    }
     /// The answer to something that you did. Nothing comes in between.
     fn react(&mut self, of: &[Skit]) {
+        self.puts_off();
         self.shows = false;
         self.scene(of, 1.0);
         self.upset = true;
@@ -750,6 +779,7 @@ impl Cat {
                         shy: 0.0,
                     });
                     self.plan.clear();
+                    self.urge = None;
                     (self.body, self.low, self.rise, self.veil) = (Body::Behind, true, false, Some(Neck { line, mid: i.mid(), half: (i.x1 - i.x0) / 2.0, pull: 0.0 }));
                     self.act(Act::Crouch, 1.0);
                     return true;
@@ -785,10 +815,10 @@ impl Cat {
                         let odds = [(Toy::Yarn, 2.0), (Toy::Mouse, 1.0), (Toy::Fish, 0.8)].map(|(t, much)| (t, much * self.eager(t).clamp(0.02, 1.0)));
                         let toy = self.dice.pick(&odds);
                         let way = if self.dice.roll() < 0.8 { -1.0 } else { 1.0 };
-                        let plan = std::mem::take(&mut self.plan);
+                        let (plan, urge) = (std::mem::take(&mut self.plan), self.urge.take());
                         let speed = way * self.dice.between(120.0, 260.0) * w.k;
                         self.give(toy, (self.x, self.y - 26.0 * w.k), (speed, -330.0 * w.k));
-                        self.plan = plan;
+                        (self.plan, self.urge) = (plan, urge);
                         if let Some(b) = &mut self.ball {
                             b.fun = 16.0;
                         }
@@ -981,6 +1011,9 @@ impl Cat {
 
     /// A click.
     fn wake(&mut self) {
+        // It was on its way to you, and here you are.
+        self.urge.take_if(|u| *u == Urge::Seek);
+        self.puts_off();
         (self.napping, self.lulled, self.beds, self.hushed, self.shows) = (false, false, false, false, false);
     }
     /// You want to see this one, at once.
@@ -989,6 +1022,7 @@ impl Cat {
             return;
         }
         self.wake();
+        self.leaves_bowl();
         (self.trip, self.says) = (None, None);
         (self.left, self.stops, self.petted) = (0.0, 0, 0.0);
         if self.body == Body::Rest {
@@ -1014,6 +1048,7 @@ impl Cat {
         }
         // It was only about to go outside, and now it need not.
         self.stays_in();
+        self.puts_off();
         self.plan.clear();
         (self.trip, self.says) = (None, None);
         (self.stops, self.pokes, self.petted) = (0, 0.0, 0.0);
@@ -1039,6 +1074,7 @@ impl Cat {
             return;
         }
         self.wake();
+        self.leaves_bowl();
         self.pokes += 1.0;
         let twice = self.hand.twice > 0.0;
         self.hand.twice = if twice { 0.0 } else { 0.38 };
@@ -1087,6 +1123,8 @@ impl Cat {
     pub fn dress(&mut self) {
         if self.body == Body::Rest && self.awake() && !self.leaving {
             self.shows = false;
+            self.puts_off();
+            self.leaves_bowl();
             self.scene(skits::POKED, 1.0);
         }
     }
@@ -1096,6 +1134,9 @@ impl Cat {
             return;
         }
         self.hand.brush += much.abs().min(2.0);
+        if self.awake() && self.trip.is_none() && self.hand.brush > 1.0 {
+            self.puts_off();
+        }
         if self.motes.len() < 14 {
             let (x, up) = (self.dice.between(-1.0, 1.0), self.dice.between(-50.0, -22.0));
             self.mote(if self.awake() { Bit::Dust } else { Bit::Heart }, (x * 20.0, up), (x * 30.0, -14.0), 6.0, 0.8, h);
@@ -1137,7 +1178,9 @@ impl Cat {
     }
     pub fn grab(&mut self) {
         // What it carried it will find again.
-        (self.care.errand, self.care.at, self.care.asking, self.care.load) = (None, None, None, None);
+        self.drops_errand();
+        self.leaves_bowl();
+        self.care.asking = None;
         (self.flung, self.upset, self.twist, self.slide) = (None, false, 0.0, 0.0);
         (self.hand.snug, self.hand.thrown, self.hand.grip) = (0.0, 0.0, None);
         self.trip = None;
@@ -1424,6 +1467,8 @@ impl Cat {
     pub fn nap(&mut self, w: &World, h: &Habits) {
         if self.settled() {
             self.wake();
+            // Whatever it was out for can wait until it has slept.
+            self.stays_in();
             self.stops = 0;
             self.done = true;
             if let Some(b) = &mut self.ball {
@@ -1451,6 +1496,7 @@ impl Cat {
         let fly = if night { Kind::Firefly } else { Kind::Butterfly };
         // Behind an icon it comes out for them.
         self.rise |= self.body == Body::Behind;
+        self.puts_off();
         let bird = if w.room().is_some() || night { 0.0 } else { 1.4 };
         // Sooner somebody who has not been here for a while.
         let odds = [(Some(Kind::Mouse), 2.6), (Some(fly), 1.6), (Some(Kind::Bird), bird), (Some(Kind::Ladybug), 1.0), (Some(Kind::Bubbles), 1.0), (None, 1.2)];
@@ -1579,6 +1625,7 @@ impl Cat {
             if near > 430.0 {
                 return false;
             }
+            self.puts_off();
             self.trip = None;
             self.plan.clear();
             self.act(if kind == Kind::Mouse && self.manner != Manner::Fond { Act::Crouch } else { Act::LookUp }, 0.7);
@@ -1901,6 +1948,7 @@ impl Cat {
         }
         if broke && self.body == Body::Rest && self.awake() && !self.shows {
             self.trip = None;
+            self.puts_off();
             self.scene(skits::SMASHED, 1.0);
         }
     }
@@ -1989,6 +2037,8 @@ impl Cat {
         if !snubs && kind != Toy::Cucumber {
             self.granted(Wish::Play);
             self.noticed();
+            // It wanted to play, and now it does.
+            self.urge.take_if(|u| matches!(u, Urge::Play | Urge::Beg(Wish::Play)));
         }
         if !snubs {
             self.stops = 0;
@@ -2106,6 +2156,7 @@ impl Cat {
                 None => {
                     // What it stood on is gone.
                     self.body = Body::Air { vx: 0.0, vy: 0.0 };
+                    self.puts_off();
                     self.scene(skits::DROPPED, 1.0);
                     self.act(Act::Fall, 0.0);
                 }
@@ -2498,6 +2549,7 @@ impl Cat {
             return;
         }
         if self.trip.take().is_some() {
+            self.puts_off();
             self.plan.clear();
         }
         (self.mount, self.aim, self.rise, self.aloft, self.push) = (None, None, false, false, 0.0);
@@ -2509,6 +2561,7 @@ impl Cat {
         }
         if self.petted > 1.0 && self.hand.enough <= 0.0 {
             (self.shows, self.left) = (false, 0.0);
+            self.puts_off();
             self.plan.clear();
             return self.act(Act::Purr, 1.4);
         }
@@ -2621,6 +2674,7 @@ impl Cat {
                 self.noticed();
             }
             self.mind.whims.soothe(dt * 0.04);
+            self.puts_off();
             self.plan.clear();
             self.shows = false;
             self.act(Act::Purr, 1.4);
@@ -2650,6 +2704,8 @@ impl Cat {
             }
             if !self.follow(w, g, h) {
                 self.shows = false;
+                // It has done what it was about.
+                self.urge = None;
                 self.decide(w, g, h, s);
             }
         } else if self.trip.is_none() && own && !self.temper.moody() {
@@ -2689,6 +2745,7 @@ impl Cat {
         (self.hand.spark, self.hand.against, self.hand.enough, self.petted) = (0.0, 0.0, 3.5, 0.0);
         self.mind.woe(0.5);
         self.temper.anger(0.16);
+        self.puts_off();
         self.scene(of, 1.0);
     }
     /// Stroked again. It may not want that for ever, and a belly is not always an invitation.
@@ -2707,6 +2764,7 @@ impl Cat {
             return;
         };
         (self.hand.fond, self.hand.enough, self.petted) = (0.0, rest, 0.0);
+        self.puts_off();
         self.scene(of, 1.0);
     }
 
@@ -2764,7 +2822,8 @@ impl Cat {
             let here = g[i];
             if self.y - next.y > REACH * w.k {
                 // A panel has grown there. Too high.
-                self.trip = None;
+                // And if there is a bowl behind it, that is nothing to wait for.
+                (self.trip, self.care.at) = (None, None);
                 self.plan.clear();
                 self.act(Act::Sit, 4.0);
                 return;
@@ -2907,6 +2966,7 @@ impl Cat {
         }
         if self.itch <= 0.0 {
             self.itch = self.dice.between(40.0, 85.0);
+            self.urge = Some(Urge::Wash);
             return self.scene(skits::CLEAN, zest);
         }
         if self.mind.drowsy() {
@@ -2929,6 +2989,7 @@ impl Cat {
             }
             let of = if room.is_none() && self.zooms() { skits::ZOOMIES } else { skits::SOLO };
             self.scene(of, zest);
+            self.urge = Some(Urge::Play);
             let here = g[under(g, self.x)];
             if here.x1 - here.x0 < 170.0 * h.s && self.plan.iter().any(|s| matches!(s, Step::Go(..) | Step::Leap)) {
                 // No room for that on a cushion. Down from it first.
@@ -2962,6 +3023,7 @@ impl Cat {
                     Level::Clings => 0.6,
                     _ => 0.4,
                 };
+            self.urge = Some(Urge::Seek);
             return self.seek(w, g, h, s);
         }
         let isles: Vec<&Ground> = match room {
@@ -2989,9 +3051,11 @@ impl Cat {
             if h.hides && self.hidden <= 0.0 && self.dice.roll() < 0.4 {
                 let wholly = self.dice.roll() < 0.45;
                 if self.hide(w, wholly) {
+                    self.urge = Some(Urge::Stroll);
                     return;
                 }
             }
+            self.urge = Some(Urge::Stroll);
             if room.is_none() && w.deep() && self.dice.roll() < 0.42 {
                 return self.scene(skits::BELOW, zest);
             }
@@ -3117,6 +3181,7 @@ impl Cat {
         }
         if h.hunts && self.nerves <= 0.0 && self.awake() && speed > 4200.0 && dx.abs() < 85.0 * h.s && dy.abs() < 60.0 * h.s {
             self.nerves = self.dice.between(40.0, 100.0);
+            self.puts_off();
             self.scene(skits::FRIGHT, 1.0);
             return;
         }
@@ -3131,6 +3196,7 @@ impl Cat {
             && self.dice.roll() < keen * dt
         {
             self.chase_rest = self.dice.between(18.0, 45.0);
+            self.puts_off();
             self.mind.whims.after_pointer();
             // Straight at it, or on tiptoe.
             let sly = dx.abs() < 190.0 * h.s && self.dice.roll() < 0.5;
@@ -3424,6 +3490,7 @@ impl Cat {
         let vy = -(2.0 * grav * high).sqrt();
         self.breath = 2.2;
         self.nerves = self.nerves.max(20.0);
+        self.puts_off();
         self.scene(skits::SPOOKED, 1.0);
         self.body = Body::Air { vx: (to - self.x) / (-2.0 * vy / grav), vy };
         self.act(Act::Arch, 0.0);
@@ -3702,13 +3769,16 @@ impl Cat {
         }
         if hand.turns.abs() > 2.2 * TAU {
             hand.turns = 0.0;
+            self.puts_off();
             self.scene(skits::GIDDY, 1.0);
         } else if hand.still > 1.2 && hand.nosy <= 0.0 {
             hand.nosy = self.dice.between(20.0, 40.0);
+            self.puts_off();
             self.scene(skits::FINGER, 1.0);
         } else if hand.work > WORK && s.idle < 20.0 {
             hand.work = 0.0;
             self.says = Some((14, -1.0));
+            self.puts_off();
             self.scene(skits::PAUSE, 1.0);
         }
     }

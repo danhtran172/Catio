@@ -42,7 +42,7 @@ pub struct Game {
     /// It has come to you. Seconds until it does something about it.
     sought: Option<f32>,
     /// The last hour at which it has waited for its meal.
-    hoped: Option<usize>,
+    pub(super) hoped: Option<usize>,
 }
 
 impl Cat {
@@ -106,6 +106,7 @@ impl Cat {
     /// You have noticed it.
     pub(super) fn noticed(&mut self) {
         (self.game.sought, self.game.begged, self.game.patience) = (None, 0, 0.0);
+        self.urge.take_if(|u| *u == Urge::Seek);
     }
     /// There it is, what it has asked for.
     pub(super) fn granted(&mut self, w: Wish) {
@@ -115,6 +116,7 @@ impl Cat {
         if self.care.asking.is_some_and(|a| a.0 == w) {
             self.care.asking = None;
         }
+        self.urge.take_if(|u| *u == Urge::Beg(w));
     }
     pub(super) fn hopes(&mut self, w: Wish) {
         self.game.asked = Some((w, HOPES));
@@ -139,6 +141,7 @@ impl Cat {
             return false;
         }
         self.grip = 0.0;
+        self.puts_off();
         self.scene(if again || offered { skits::UNMOVED } else { skits::TIRED_OF }, 1.0);
         let other = self.mind.whims.best(self.mind.nature, Some(b.kind));
         if self.brisk(other) && self.game.idle < 60.0 && self.game.asked.is_none() && !self.temper.spent() && self.dice.roll() < 0.6 {
@@ -221,6 +224,7 @@ impl Cat {
         self.game.hoped = Some(hour);
         let x = w.left + at * (w.right - w.left);
         self.stops = 0;
+        self.urge = Some(Urge::Await);
         self.go(g[under(g, x)].seat(x, 30.0 * h.s), false, Act::Sit, 2.0);
         self.plan.extend([Step::Do(Act::Sniff, 1.6), Step::You, Step::Do(Act::LookUp, 3.0), Step::Do(Act::Sit, 6.0), Step::Do(Act::Tap, 2.4), Step::Do(Act::Loaf, 12.0)]);
         true
@@ -258,6 +262,7 @@ impl Cat {
             return false;
         }
         self.game.flinch = self.dice.between(10.0, 20.0);
+        self.puts_off();
         self.scene(skits::FLINCHES, 1.0);
         true
     }

@@ -57,7 +57,7 @@ pub struct Care {
     think: f32,
     /// Seconds until it may ask again, how often it did in vain, and what it asks for right now.
     pub(super) asks: f32,
-    vain: u32,
+    pub(super) vain: u32,
     pub asking: Option<(Wish, f32)>,
     pub(super) errand: Option<Errand>,
     /// It has to go, and that is what it is out for, or one of the things.
@@ -66,6 +66,8 @@ pub struct Care {
     pub(super) at: Option<usize>,
     came: f32,
     had: f32,
+    /// The bowls it was called away from, how hungry it had come there, and how much it had had. It goes back to them.
+    pub(super) later: [Option<(f32, f32)>; 2],
     /// It is on its way to this bowl, and will not touch it.
     refuses: Option<usize>,
     /// So long it looks straight at you.
@@ -89,12 +91,14 @@ pub struct Care {
 }
 impl Default for Care {
     fn default() -> Care {
-        Care { kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
+        Care { kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, later: [None; 2], refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
     }
 }
 
 /// Below this it is not interested in a bowl it did not ask for.
 const PECKISH: f32 = 0.12;
+/// Less hungry than that it lies down after a meal.
+const SNACK: f32 = 0.35;
 /// So far from the middle of a bowl it stands: its head hides a part of it, but not what is in it.
 const REACH: f32 = 32.0;
 /// Seconds for a whole portion, and for a whole bowl of water.
@@ -141,8 +145,11 @@ impl Cat {
     }
     /// The same cat again, somewhere else: all that it keeps.
     pub fn carry_on(&mut self, was: Cat) {
+        let mut was = was;
+        was.drops_errand();
+        was.leaves_bowl();
         let mut care = was.care;
-        (care.errand, care.at, care.asking, care.you, care.load) = (None, None, None, 0.0, None);
+        (care.asking, care.you) = (None, 0.0);
         (self.mind, self.needs, self.temper, self.care, self.diary, self.dishes) = (was.mind, was.needs, was.temper, care, was.diary, was.dishes);
     }
     /// Nobody looks after it from now on, or somebody does again. Meanwhile it lacks nothing, and whatever happens to it leaves no trace.
@@ -164,6 +171,7 @@ impl Cat {
         // Is it outside right now? Then it comes back with nothing.
         (c.due, c.laid, c.asking, c.vain, c.refuses, c.shows) = (None, None, None, 0, None, 0.0);
         self.dishes = [None; 2];
+        self.care.later = [None; 2];
     }
     pub fn spared(&self) -> bool {
         self.care.kept.is_some()
@@ -319,8 +327,10 @@ impl Cat {
     /// Whatever the cat does, asleep or not, a bowl does not stay for long.
     pub fn ages(&mut self, dt: f32) {
         for i in 0..2 {
+            // A meal that has to wait for a moment is still there after that. Asleep it does not come back so soon.
+            let waits = self.care.later[i].is_some() && self.awake() && !self.lulled;
             let Some(d) = &mut self.dishes[i] else { continue };
-            d.age += dt;
+            d.age += if waits { 0.0 } else { dt };
             d.bare = if d.empty() { d.bare + dt } else { 0.0 };
             if d.age < DISH_STAYS && d.bare < BARE {
                 continue;
@@ -347,6 +357,7 @@ impl Cat {
         let i = (fill == Fill::Water) as usize;
         self.granted(if i == 0 { Wish::Eat } else { Wish::Drink });
         self.dishes[i] = Some(Dish::new(fill, x));
+        self.care.later[i] = None;
         if self.care.at == Some(i) {
             self.care.at = None;
         }
@@ -355,6 +366,7 @@ impl Cat {
     /// The bowl is gone, with whatever was in it.
     pub fn clear(&mut self, i: usize) {
         self.dishes[i] = None;
+        self.care.later[i] = None;
         if self.care.at.take_if(|a| *a == i).is_some() {
             self.trip = None;
             self.left = 0.0;
@@ -365,6 +377,7 @@ impl Cat {
         if self.body != Body::Rest || !self.awake() || self.leaving || self.errs() || self.appetite(f) < 0.4 {
             return;
         }
+        self.puts_off();
         self.plan.clear();
         (self.trip, self.shows, self.upset) = (None, false, false);
         self.act(Act::Plead, 4.0);
@@ -431,18 +444,43 @@ impl Cat {
     fn goes_out(&mut self) {
         self.wake();
         self.plan.clear();
-        (self.trip, self.upset, self.stops, self.petted) = (None, false, 0, 0.0);
-        self.care.at = None;
+        (self.trip, self.upset, self.stops, self.petted, self.left) = (None, false, 0, 0.0, 0.0);
+        self.leaves_bowl();
         (self.care.errand, self.care.relieves) = (Some(Errand::Off), self.needs.heavy());
     }
     /// Not outside yet? Then it does not go.
     pub(super) fn stays_in(&mut self) {
-        self.care.errand = self.care.errand.filter(|e| !matches!(e, Errand::Off | Errand::Brings(..)));
+        if matches!(self.care.errand, Some(Errand::Off | Errand::Brings(..))) {
+            self.drops_errand();
+        }
         self.care.load = None;
-        self.care.at = None;
+        self.leaves_bowl();
+    }
+    /// Something came in between. It has not forgotten the coins, and goes for them as soon as it has nothing else to do.
+    pub(super) fn drops_errand(&mut self) {
+        if self.care.errand.take().is_some() && self.care.due.is_some() {
+            self.care.since = self.care.since.max(PUTS_OFF + 0.01);
+        }
+        self.care.load = None;
+    }
+    /// The same with a bowl: there is something left in it, and it comes back for that.
+    pub(super) fn leaves_bowl(&mut self) {
+        let Some(i) = self.care.at.take() else { return };
+        if self.serves(i) {
+            self.care.later[i] = Some((self.care.came, self.care.had));
+        }
+    }
+    /// Something else has its attention, and what it is out for has to wait until that is over.
+    fn held_up(&self) -> bool {
+        !self.plan.is_empty() || self.left > 0.0 && self.act != Act::Run
+    }
+    /// And this takes longer. With what is urgent it does not stay for that.
+    fn tempted(&self) -> bool {
+        !self.care.relieves && (self.ball.is_some_and(|b| !self.snubs(b.kind)) || self.guest.as_ref().is_some_and(|v| !v.off))
     }
     /// Off to this bowl. One that is full only has a look at it, and that only if it is `new`.
     fn fetch(&mut self, i: usize, new: bool, h: &Habits) -> bool {
+        let again = self.care.later[i].take();
         let Some(d) = self.dishes[i].filter(|d| !d.empty()) else { return false };
         let full = match d.fill {
             Fill::Food(f) => self.appetite(f) < PECKISH,
@@ -452,6 +490,7 @@ impl Cat {
             return false;
         }
         self.napping = false;
+        self.puts_off();
         self.plan.clear();
         (self.shows, self.stops) = (false, 0);
         let side = if (d.x - self.x).abs() < 6.0 { self.faces } else { (d.x - self.x).signum() };
@@ -470,6 +509,10 @@ impl Cat {
             self.care.at = Some(i);
             self.care.came = if i == 0 { self.needs.hunger() } else { self.needs.thirst() };
             self.care.had = 0.0;
+            if let Some((came, had)) = again {
+                // It is still the same meal.
+                (self.care.came, self.care.had) = (came, had);
+            }
         }
         let gait = if self.care.came > 0.5 && then != Act::Sniff && !self.temper.spent() { Gait::Run } else { Gait::Walk };
         self.trip = Some(Trip { x: d.x - side * self.reach() * h.s, gait, then: if then == Act::Sniff { Act::Stand } else { then }, time: 0.6 });
@@ -488,7 +531,7 @@ impl Cat {
         }
         let Some(d) = self.dishes[i].as_mut().filter(|_| matches!(self.act, Act::Eat | Act::Drink)) else {
             // Something came in between.
-            self.care.at = None;
+            self.leaves_bowl();
             return;
         };
         self.left = 0.6;
@@ -530,10 +573,11 @@ impl Cat {
                 }
                 self.mind.whims.ate(f, self.care.had.min(1.0));
                 // Afterwards it washes, and then it would like to lie down.
-                self.mind.sleepy = (self.mind.sleepy + LULLS * self.care.had).min(1.0);
+                self.mind.sleepy = (self.mind.sleepy + LULLS * self.care.had * f.fills() as f32 / 100.0).min(1.0);
                 self.itch = self.itch.min(12.0);
                 self.mind.whims.soothe(0.25);
-                self.scene(if all { skits::SATED } else { skits::LEAVES }, 1.0);
+                // One small bowl is not a full belly: it may well want another, and does not lie down on that.
+                self.scene(if all && self.needs.hunger() < SNACK { skits::SATED } else { skits::LEAVES }, 1.0);
                 self.care.you = 4.0;
                 // It liked it. Or better still: that was enough.
                 self.says = Some((if self.needs.hunger() < HUNGRY { words::FED } else { words::TASTY }, -0.3));
@@ -554,7 +598,7 @@ impl Cat {
     fn errand(&mut self, dt: f32, w: &World, g: &[Ground], h: &Habits, s: &Sense) -> bool {
         let Some(e) = self.care.errand else { return false };
         if self.leaving || w.room().is_some() {
-            (self.care.errand, self.care.load) = (None, None);
+            self.drops_errand();
             return false;
         }
         let door = w.left + 42.0 * h.s;
@@ -570,7 +614,13 @@ impl Cat {
                 self.rise = true;
                 return false;
             }
+            Errand::Off if self.x > w.left && self.tempted() => {
+                self.drops_errand();
+                (self.trip, self.left) = (None, 0.0);
+                return false;
+            }
             Errand::Off if self.trip.is_some() => return false,
+            Errand::Off if self.x > w.left && self.held_up() => return false,
             Errand::Off if self.x > door + 40.0 * h.s => {
                 self.plan.clear();
                 (self.shows, self.upset) = (false, false);
@@ -614,7 +664,13 @@ impl Cat {
             Errand::Brings(to, t) => {
                 self.care.errand = Some(Errand::Brings(to, t + dt));
                 let plays = self.ball.is_some() || self.guest.is_some();
-                if t < CARRIES && !plays && (self.trip.is_some() || !self.plan.is_empty()) {
+                if t < CARRIES && !plays && (self.trip.is_some() || !self.plan.is_empty() || to.is_some() && self.held_up()) {
+                    return false;
+                }
+                if let Some(x) = to.filter(|x| t < CARRIES && !plays && (x - self.x).abs() > 30.0 * h.s) {
+                    // It was called away. On to where it was going.
+                    self.trip = Some(Trip { x, gait: Gait::Trot, then: Act::Stand, time: 0.3 });
+                    (self.aloft, self.aim) = (false, None);
                     return false;
                 }
                 if to.is_none() && !plays {
@@ -623,7 +679,7 @@ impl Cat {
                     let far = 70.0 * h.s;
                     let x = if (x - self.x).abs() < far { self.x } else { x - (x - self.x).signum() * far };
                     let to = &g[under(g, x)];
-                    let x = if w.floor - to.y < REACH * w.k { to.seat(x, 40.0 * h.s) } else { w.left + 0.3 * (w.right - w.left) };
+                    let x = if w.floor - to.y < super::REACH * w.k { to.seat(x, 40.0 * h.s) } else { w.left + 0.3 * (w.right - w.left) };
                     self.care.errand = Some(Errand::Brings(Some(x), t));
                     self.left = 0.0;
                     if (x - self.x).abs() > 6.0 * h.s {
@@ -667,7 +723,8 @@ impl Cat {
         // What stands there is nibbled at even when something else is on its mind.
         for i in 0..2 {
             let need = if i == 0 { f.hunger } else { f.thirst };
-            if need > 0.45 && self.fetch(i, false, h) {
+            let left = self.care.later[i].is_some() && self.awake();
+            if (need > 0.45 || left) && self.fetch(i, false, h) {
                 return true;
             }
         }
@@ -748,6 +805,7 @@ impl Cat {
         }
         (self.care.asking, self.care.you) = (Some((w, 11.0)), 11.0);
         self.scene(skits::BEGS, 1.0);
+        self.urge = Some(Urge::Beg(w));
     }
     /// The picture that takes turns with what it calls: what it asks you for, or else the food or the water that it lacks.
     pub(super) fn plea(&self) -> Option<usize> {
@@ -877,8 +935,21 @@ mod tests {
                 c.dishes[0].is_none()
             });
             assert!(done.is_some() && ate, "{seed}: {:?} {:?}", c.dishes, c.act);
-            assert!((0.72..0.84).contains(&c.needs.full), "{seed}: {}", c.needs.full);
+            assert!((0.36..0.41).contains(&c.needs.full), "{seed}: {}", c.needs.full);
             assert!(c.mind.bond.points() > bond && c.needs.looks() <= fat + 0.01);
+        }
+    }
+    /// One bowl of kibble is not a meal. Another one, and one more, and it eats them all.
+    #[test]
+    fn it_eats_one_bowl_after_the_other() {
+        for seed in 1..12 {
+            let (mut c, w) = cat(seed);
+            c.needs.full = 0.2;
+            for n in 1..=3 {
+                bowl(&mut c, &w, Food::Kibble);
+                assert!(until(&mut c, &w, &HERE, DISH_STAYS + 1.0, |c| c.dishes[0].is_none()).is_some());
+                assert!(c.needs.full > 0.17 + 0.2 * n as f32, "{seed} {n}: {}", c.needs.full);
+            }
         }
     }
     /// A kitten has the same two bowls, and laps up its milk.
@@ -897,7 +968,7 @@ mod tests {
                     c.dishes[0].is_none()
                 });
                 assert!(done.is_some() && ate && !drops, "{f:?} {seed}: {:?} {:?}", c.dishes, c.act);
-                assert!(c.needs.full > 0.55 && c.needs.wet > 0.4, "{f:?} {seed}: {:?}", c.needs);
+                assert!(c.needs.full > 0.4 && c.needs.wet > 0.35, "{f:?} {seed}: {:?}", c.needs);
             }
         }
     }
@@ -957,7 +1028,7 @@ mod tests {
     fn it_shows_when_it_has_had_enough() {
         for (i, fill) in [Fill::Food(Food::Kibble), Fill::Water].into_iter().enumerate() {
             for seed in 1..16 {
-                for (had, word) in [(0.2, [words::FED, words::QUENCHED][i]), (1.3, [words::NO_MORE, words::NO_WATER][i])] {
+                for (had, word) in [(0.35, [words::FED, words::QUENCHED][i]), (1.3, [words::NO_MORE, words::NO_WATER][i])] {
                     let (mut c, w) = cat(seed);
                     if i == 0 {
                         c.needs.full = had;
@@ -989,8 +1060,10 @@ mod tests {
         for seed in 1..9 {
             let (mut c, w) = cat(seed);
             c.needs.full = 0.2;
+            // Not the first meal since it was out.
+            c.needs.read("bowel", "0.55");
             assert!(until(&mut c, &w, &HERE, 120.0, |c| c.outside()).is_none(), "{seed}: on an empty stomach");
-            bowl(&mut c, &w, Food::Kibble);
+            bowl(&mut c, &w, Food::Pate);
             assert!(until(&mut c, &w, &HERE, 60.0, |c| c.care.had > 0.9).is_some(), "{seed}");
             // It may sleep on it first.
             let gone = until(&mut c, &w, &HERE, 3600.0, |c| c.outside());
@@ -1013,7 +1086,8 @@ mod tests {
         bowl(&mut c, &w, Food::Kibble);
         c.needs.read("bowel", "1");
         c.care.due = Some(3);
-        assert!(until(&mut c, &w, &hand, 120.0, |c| c.relieves()).is_some());
+        // It may sleep on it first.
+        assert!(until(&mut c, &w, &hand, 900.0, |c| c.relieves()).is_some());
         assert!(until(&mut c, &w, &hand, 90.0, |c| c.care.laid.is_some()).is_some());
         assert!(c.care.laid.unwrap().1 == 3 && !c.needs.heavy() && !c.errs());
     }
@@ -1052,7 +1126,7 @@ mod tests {
     #[test]
     fn one_that_is_peckish_leaves_some() {
         let (mut c, w) = cat(3);
-        c.needs.full = 0.85;
+        c.needs.full = 1.02;
         bowl(&mut c, &w, Food::Kibble);
         until(&mut c, &w, &HERE, DISH_STAYS, |c| c.care.had > 0.0 && c.care.at.is_none());
         let left = c.dishes[0].unwrap().left;
@@ -1185,6 +1259,121 @@ mod tests {
         assert!(!c.errs());
         brought = brought.or(fed(&mut c, &w, &away, 800.0, |c| c.errs() || c.care.laid.is_some()));
         assert_eq!((brought, c.care.due), (None, Some(3)));
+    }
+    /// What comes in between, on the way to the bowl or in the middle of the meal: it does that, and then it eats. Not so hungry that
+    /// it would go there again anyway.
+    #[test]
+    fn a_meal_can_wait_but_is_not_forgotten() {
+        for seed in 1..6 {
+            for eats in [false, true] {
+                for how in 0..7 {
+                    let (mut c, w) = cat(seed);
+                    c.needs.full = 0.62;
+                    bowl(&mut c, &w, Food::Kibble);
+                    assert!(until(&mut c, &w, &HERE, 20.0, |c| if eats { c.care.had > 0.05 } else { c.trip.is_some() && c.care.at.is_some() }).is_some());
+                    let left = c.dishes[0].unwrap().left;
+                    match how {
+                        0 => c.poke(),
+                        1 => c.perform(Act::Flip, &w),
+                        2 => c.come(w.left + 200.0, w.floor, &w, &H),
+                        3 => {
+                            c.grab();
+                            until(&mut c, &w, &HERE, 40.0, |_| false);
+                            c.let_go(&w, &H);
+                        }
+                        4 => c.toss(Toy::Yarn, &w, &H),
+                        5 => {
+                            c.poke();
+                            c.toss(Toy::Yarn, &w, &H);
+                        }
+                        _ => c.surprise(&w, &H),
+                    }
+                    let mut shown = false;
+                    let done = until(&mut c, &w, &HERE, 120.0, |c| {
+                        shown |= c.act == Act::Flip;
+                        c.care.had > 0.05 && c.care.at.is_none() && c.care.later == [None; 2]
+                    });
+                    assert!(done.is_some() && c.care.had > 0.2, "{seed} {eats} {how}: {:?} {:?} {left}", c.dishes, c.needs.hunger());
+                    assert!(how != 1 || shown, "{seed} {eats}: it did not do what you asked for");
+                }
+            }
+        }
+    }
+    /// Nor the coins. On its way to them it answers you first, or plays, and then it goes.
+    #[test]
+    fn coins_can_wait_but_are_not_forgotten() {
+        let hand = Sense { pointer: (900.0, 500.0), ..HERE };
+        for seed in 1..6 {
+            for back in [false, true] {
+                for how in 0..5 {
+                    let (mut c, w) = cat(seed);
+                    c.care.due = Some(3);
+                    c.goes_out();
+                    if back {
+                        assert!(until(&mut c, &w, &hand, 80.0, |c| matches!(c.care.errand, Some(Errand::Brings(Some(_), _)))).is_some());
+                    }
+                    until(&mut c, &w, &hand, 0.5, |_| false);
+                    let mut did = false;
+                    match how {
+                        0 => c.poke(),
+                        1 => c.perform(Act::Flip, &w),
+                        2 => {
+                            c.grab();
+                            until(&mut c, &w, &hand, 1.0, |_| false);
+                            c.let_go(&w, &H);
+                        }
+                        3 => c.come(w.left + 500.0, w.floor, &w, &H),
+                        // With coins in its mouth it puts them down for that: see below.
+                        _ if back => continue,
+                        _ => c.toss(Toy::Yarn, &w, &H),
+                    }
+                    let laid = fed(&mut c, &w, &hand, 200.0, |c| {
+                        did |= !c.outside() && matches!(how, 1) && c.act == Act::Flip || how == 4 && c.act == Act::Swipe;
+                        c.care.laid.is_some()
+                    });
+                    let (x, _) = c.care.laid.unwrap_or_else(|| panic!("{seed} {back} {how}: {laid:?} {:?}", c.care.errand));
+                    assert!((x - 900.0).abs() < 130.0, "{seed} {back} {how}: {x}");
+                    assert!(did || !matches!(how, 1 | 4), "{seed} {back} {how}");
+                }
+            }
+        }
+    }
+    /// It is in a hurry now. A toy does not keep it, and a click only for a moment.
+    #[test]
+    fn what_is_urgent_waits_for_no_toy() {
+        let (mut c, w) = cat(3);
+        c.needs.read("bowel", "1");
+        c.goes_out();
+        assert!(c.care.relieves);
+        until(&mut c, &w, &HERE, 0.5, |_| false);
+        c.toss(Toy::Yarn, &w, &H);
+        assert!(until(&mut c, &w, &HERE, 30.0, |c| c.act == Act::Swipe || c.outside()).is_some() && c.outside());
+    }
+    /// The same with all that it does by itself.
+    #[test]
+    fn whatever_it_was_about_it_does_later() {
+        for seed in 1..6 {
+            for urge in [Urge::Wash, Urge::Play, Urge::Stroll, Urge::Beg(Wish::Eat)] {
+                let (mut c, w) = cat(seed);
+                c.needs.fur = 1.0;
+                (c.itch, c.alone, c.bored, c.shyness, c.mischief) = (1e9, 1e9, 1e9, 1e9, 1e9);
+                match urge {
+                    Urge::Wash => c.itch = 0.0,
+                    Urge::Play => c.alone = 0.0,
+                    Urge::Stroll => c.bored = 0.0,
+                    _ => (c.needs.full, c.care.asks) = (0.3, 0.0),
+                }
+                assert!(until(&mut c, &w, &HERE, 60.0, |c| c.urge == Some(urge)).is_some(), "{seed} {urge:?}");
+                // In the middle of a leap a click does nothing.
+                assert!(until(&mut c, &w, &HERE, 5.0, |c| c.t > 0.3 && c.body == Body::Rest && c.urge.is_some()).is_some());
+                c.poke();
+                assert_eq!(c.urge, None, "{seed} {urge:?} {:?} {:?}", c.body, c.act);
+                assert!(until(&mut c, &w, &HERE, 40.0, |c| c.urge == Some(urge)).is_some(), "{seed} {urge:?}: forgotten");
+                // Left alone it comes to an end, and does not begin again.
+                assert!(until(&mut c, &w, &HERE, 90.0, |c| c.urge.is_none()).is_some(), "{seed} {urge:?}");
+                assert!(urge == Urge::Stroll || until(&mut c, &w, &HERE, 20.0, |c| c.urge == Some(urge)).is_none(), "{seed} {urge:?}: again");
+            }
+        }
     }
     /// Picked up, sung to sleep, or the room opens: what it carried is still to be found.
     #[test]
@@ -1376,10 +1565,10 @@ mod tests {
         assert!([1.0, 3.0, 6.0, 12.0, 60.0].map(|m| burns("moggy", m, 0.0)).windows(2).all(|b| b[1] < b[0]));
     }
     #[test]
-    fn three_portions_too_many_show_and_running_takes_them_off() {
+    fn many_portions_too_many_show_and_running_takes_them_off() {
         let (mut c, w) = cat(6);
-        for _ in 0..4 {
-            c.needs.full = c.needs.full.min(1.1);
+        for _ in 0..10 {
+            c.needs.full = c.needs.full.min(1.4);
             c.needs.eat(Food::Mix, 1.0);
         }
         let fat = c.needs.looks();

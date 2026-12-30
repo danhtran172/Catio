@@ -215,8 +215,36 @@ fn day(nature: crate::mind::Nature, months: f64, seed: u64) -> Day {
     let of = |v: &[f32]| (v.len(), v.iter().sum::<f32>() / v.len() as f32, v.iter().copied().fold(1e9, f32::min), v.iter().copied().fold(0.0, f32::max));
     Day { asleep: asleep as f32 / ALL as f32, drowsy: drowsy as f32 / ALL as f32, naps: of(&naps), wakes: of(&wakes), eats: between(&eats), drinks: between(&drinks) }
 }
-/// It asks for a meal and drinks three times as often as a real one, which does so every eight hours or so and a few times a day. But it sleeps less than
-/// that one: about 14 minutes at a time, and a bit more than a third of the time in all.
+/// How long it takes, in minutes, until nothing is left in its stomach, and until it is as thirsty as can be, if it was full and nobody gives it anything.
+fn lasts(months: f64, seed: u64) -> (f32, f32) {
+    let w = sample();
+    let h = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: true, kind: 1, guests: true, hides: false };
+    let mut c = Cat::new(&w, &h, seed * 0x9e37_79b9_7f4a);
+    (c.needs.full, c.needs.wet) = (1.0, 1.0);
+    let (mut food, mut water) = (0.0, 0.0);
+    for i in 0..5 * 72000 {
+        c.diary.months = months;
+        c.step(1.0 / 20.0, &w, &h, &Sense { pointer: (400.0, 300.0), idle: 2.0, night: false });
+        let t = i as f32 / 1200.0;
+        food = if c.needs.full > 0.0 { t } else { food };
+        water = if c.needs.wet > 0.0 { t } else { water };
+    }
+    (food, water)
+}
+/// About two hours, asleep and awake as it likes. A kitten is a bit sooner, and an old one eats less.
+#[test]
+fn after_two_hours_there_is_nothing_left() {
+    let of = |months: f64| {
+        let all: Vec<_> = (1..=4).map(|s| lasts(months, s)).collect();
+        (all.iter().map(|a| a.0).sum::<f32>() / 4.0, all.iter().map(|a| a.1).sum::<f32>() / 4.0)
+    };
+    let (kitten, cat, old) = (of(2.0), of(30.0), of(110.0));
+    println!("lasts {kitten:.0?} {cat:.0?} {old:.0?}");
+    assert!((110.0..130.0).contains(&cat.0) && (105.0..130.0).contains(&cat.1), "{cat:?}");
+    assert!((85.0..cat.0).contains(&kitten.0) && (85.0..cat.1).contains(&kitten.1) && old.0 > cat.0, "{kitten:?} {old:?}");
+}
+/// It sleeps less than a real one: about 14 minutes at a time, and a bit more than a third of the time in all. But it asks for something to eat, and to
+/// drink, much more often. What it gets here is one portion each time, and never more.
 #[test]
 fn it_lives_like_a_cat_but_sleeps_less() {
     use crate::mind::Nature;
@@ -231,10 +259,10 @@ fn it_lives_like_a_cat_but_sleeps_less() {
     all.iter().for_each(|(n, d)| println!("{n:7} {d:.2?}"));
     for (n, d) in &all {
         // In life these would be three times as long.
-        let (nap, up, meal, drink) = (d.naps.1 * 3.0 / 60.0, d.wakes.1 * 3.0 / 60.0, d.eats * 3.0 / 60.0, d.drinks * 3.0 / 60.0);
+        let (nap, up) = (d.naps.1 * 3.0 / 60.0, d.wakes.1 * 3.0 / 60.0);
         assert!((0.25..0.48).contains(&d.asleep) && (0.005..0.18).contains(&d.drowsy), "{n}: {d:?}");
         assert!((0.55..0.9).contains(&nap) && (0.8..1.9).contains(&up), "{n}: {nap} {up} {d:?}");
-        assert!((if *n == "kitten" { 4.0..7.0 } else { 6.5..10.0 }).contains(&meal) && (3.5..8.5).contains(&drink), "{n}: {meal} {drink} {d:?}");
+        assert!((20.0..40.0).contains(&d.eats) && (55.0..95.0).contains(&d.drinks), "{n}: {d:?}");
     }
     let asleep = |i: usize| all[i].1.asleep;
     assert!(asleep(1) > asleep(2) && asleep(3) > asleep(0), "{all:?}");
@@ -251,8 +279,8 @@ fn everybody_gets_along() {
         let all = s.meals.iter().sum::<f32>();
         // It never starves, and stays just right.
         assert!(s.starved == 0.0 && s.hungry < 0.05 && (1.5..2.5).contains(&s.shape), "{s:?}");
-        // It gets a lot of good fish, because it eats so seldom, but neither salmon only nor fish only: there is more than one thing on the menu.
-        assert!((0.25..0.6).contains(&all) && s.meals[4] + s.meals[5] < 0.75 * all && s.meals[5] < 0.5 * all && s.meals.iter().filter(|m| **m > 0.0).count() >= 3, "{s:?}");
+        // It gets good fish now and then, but neither salmon only nor fish only: there is more than one thing on the menu.
+        assert!((1.2..2.4).contains(&all) && s.meals[4] + s.meals[5] < 0.75 * all && s.meals[5] < 0.5 * all && s.meals.iter().filter(|m| **m > 0.0).count() >= 3, "{s:?}");
         // Something simple every hour, most of it for the time together. A birthday is only once a year.
         assert!((26.0..37.0).contains(&s.coins), "{s:?}");
     }
