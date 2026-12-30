@@ -57,6 +57,13 @@ pub const WATER: i32 = 70;
 /// Above full it is digested that fast: half of it is gone after so long. All of that becomes fat.
 pub const SETTLES: f32 = 13.0 * MINUTE;
 
+/// It has to go once so many portions have gone through it, and one of them takes that long: about once after every meal, a few minutes later.
+/// In life that takes the better part of a day, but nobody would ever see it then.
+pub const HEAVY: f32 = 0.75;
+pub const PASSES: f32 = 5.0 * MINUTE;
+/// How long it is outside for that, from and to.
+pub const BUSY: (f32, f32) = (20.0, 30.0);
+
 // Its weight. A shape is one step: skinny, thin, just right, chubby, a ball.
 
 /// So many portions too many are one shape more. It lives on some of that meanwhile, so it takes about three.
@@ -65,6 +72,20 @@ pub const SHAPE: f32 = 2.2;
 pub const RUNS_OFF: f32 = 38.0 * MINUTE;
 pub const WALKS_OFF: f32 = 170.0 * MINUTE;
 pub const STARVES: f32 = 2.0 * HOUR;
+/// How fit it is goes by the life it leads: half of what it was is forgotten after so long. One lazy afternoon does nothing, many of them do.
+pub const FORGETS: f32 = 6.0 * HOUR;
+/// What counts for it: how agile it is, and the time it runs and walks. An ordinary cat that somebody plays with now and then comes to `USUAL`.
+pub const SUPPLE: f32 = 0.6;
+pub const RUNS: f32 = 7.0;
+pub const WALKS: f32 = 0.5;
+pub const USUAL: f32 = 0.55;
+/// A cat that is not fit at all makes fat of so much of what it eats, times `USUAL`, and a very fit one burns that.
+pub const SLUGGISH: f32 = 3.2;
+/// A fat one has more to carry about, and needs so much more for every shape. That is why it does not get fatter and fatter.
+pub const CARRIED: f32 = 0.25;
+/// So much of the hunger of a breed and an age is what they burn, and so much more a kitten needs to grow.
+pub const HEARTY: f32 = 0.3;
+pub const GROWS: f32 = 0.5;
 
 // What it does about it.
 

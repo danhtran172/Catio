@@ -146,7 +146,7 @@ Cân nặng tính bằng kg, là hiệu của **năng lượng ăn vào** và **
 - Mỗi lần chỉ xin một thứ, cách nhau ít nhất 8 phút. Xin 3 lần không được thì đi ngủ, 20 phút sau mới xin lại.
 - Mọi con số ở phần này, phần Thời gian, Cân nặng và Tình cảm nằm chung một chỗ trong code để dễ chỉnh.
 
-**Không có đi ẻ và dọn phân.** Bản đầu có, đã bỏ. Mèo chỉ chạy ra ngoài màn hình để tha xu về.
+**Có đi ẻ, không có dọn phân** (đổi ngày 2026-12-30). Vài phút sau bữa ăn, mèo chạy ra ngoài màn hình bên trái 20 đến 30 giây rồi quay lại. Trong lúc đó góc màn hình có bong bóng nhỏ hình cục phân, mèo về thì tự mất. Mèo cũng chạy ra đó để tha xu về.
 
 ## Mèo ra hiệu
 
@@ -258,7 +258,9 @@ Máy vẽ đã xoay được mèo ra trước (`Look.face = 0`), nên chỉ cầ
 
 ## Đón mèo
 
-**Mới cài:** chọn giống, chọn màu, đặt tên. Thẻ nói rõ giống, màu và tính nết theo bé suốt đời.
+**Mới cài:** thẻ chọn mèo nằm giữa màn hình, và chưa chọn thì chưa có mèo. Thu gọn thì thẻ nằm vào nút chân mèo, bấm nút là chọn tiếp. Bấm X thì tắt Catio, lần mở sau hỏi lại. Cả hai đều không tính là đã chọn. Đổi mèo về sau cũng ở giữa màn hình.
+
+Chọn giống, chọn màu, đặt tên. Thẻ nói rõ giống, màu và tính nết theo bé suốt đời.
 
 **Hướng dẫn bằng mũi tên (đã làm).** Mũi tên nhún nhảy chỉ thẳng vào chỗ cần bấm, kèm một câu ngắn. Bấm xong thì nó nhảy sang chỗ kế:
 1. Cho ăn: icon chân mèo → Tủ lạnh → một món. Tô đã dính vào chuột thì không cần chỉ nữa.

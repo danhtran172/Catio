@@ -23,6 +23,7 @@ mod glyphs;
 mod goods;
 mod guests;
 mod guide;
+mod heap;
 mod icons;
 mod kitchen;
 mod layer;
@@ -138,6 +139,7 @@ fn main() {
             .and_then(|_| card::Card::draw(&args[1]))
             .and_then(|_| paw::Paw::draw(&args[1]))
             .and_then(|_| coin::Coins::draw(&args[1]))
+            .and_then(|_| heap::Heap::draw(&args[1]))
             .and_then(|_| tip::Tip::draw(&args[1]))
             .and_then(|_| guide::Guide::draw(&args[1])),
         "--draw" if args.get(2).is_some_and(|a| a == "tricks") => room::Room::tricks(&args[1], &args[3..]).and_then(|_| tune::draw(&args[1])),

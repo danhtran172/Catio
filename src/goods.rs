@@ -21,7 +21,6 @@ pub enum Good {
     Tuna,
     Mackerel,
     Salmon,
-    Jug,
     Comb,
     /// The bowl for water, with nothing in it.
     Blue,
@@ -47,7 +46,7 @@ pub enum Good {
 }
 impl Good {
     #[cfg(test)]
-    pub const ALL: [Good; 31] = [
+    pub const ALL: [Good; 30] = [
         Good::Bowl,
         Good::Dry,
         Good::Paste,
@@ -59,7 +58,6 @@ impl Good {
         Good::Tuna,
         Good::Mackerel,
         Good::Salmon,
-        Good::Jug,
         Good::Comb,
         Good::Blue,
         Good::Dry1,
@@ -83,7 +81,7 @@ impl Good {
     fn file(self) -> &'static [u8] {
         macro_rules! files { ($($f:literal),+) => { [$(include_bytes!(concat!("../res/kitchen/", $f, ".png")) as &[u8]),+] }; }
         files![
-            "bowl-empty", "bowl-food", "bowl-pate", "bowl-fish", "bowl-water", "kibble", "mix", "pate", "tuna", "mackerel", "salmon", "water", "brush", "bowl-blue", "bowl-food-1", "bowl-food-2",
+            "bowl-empty", "bowl-food", "bowl-pate", "bowl-fish", "bowl-water", "kibble", "mix", "pate", "tuna", "mackerel", "salmon", "brush", "bowl-blue", "bowl-food-1", "bowl-food-2",
             "bowl-pate-1", "bowl-pate-2", "bowl-fish-1", "bowl-fish-2", "bowl-water-1", "bowl-water-2", "milk", "porridge", "bowl-pink", "bowl-milk-1", "bowl-milk-2", "bowl-milk",
             "bowl-porridge-1", "bowl-porridge-2", "bowl-porridge"
         ][self as usize]

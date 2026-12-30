@@ -12,6 +12,7 @@ use crate::faces::{self, Faces};
 use crate::follow::{Say, Watch};
 use crate::guests::{self, Kind};
 use crate::guide::{Guide, Lessons, Show, Sight, Step, STOPS};
+use crate::heap::Heap;
 use crate::icons::{Reader, Want};
 use crate::kitchen::{Held, Hit, Kitchen};
 use crate::layer::Layer;
@@ -226,6 +227,7 @@ pub struct App {
     icons: Reader,
     paw: Paw,
     coins: Coins,
+    heap: Heap,
     purse: Purse,
     card: Card,
     park: Park,
@@ -236,6 +238,8 @@ pub struct App {
     kitchen: Kitchen,
     /// This side of the card is to come up as soon as the paw has its place.
     greets: Option<card::Kind>,
+    /// You have put the cats to choose from aside. The paw brings them back.
+    folded: bool,
     began: Instant,
     /// Smooth started it, and it ends with Smooth.
     plugin: bool,
@@ -298,7 +302,8 @@ impl App {
         }
         // The trials of everything else have nobody to show around.
         let mut lessons = Lessons::parse(if cfg!(test) { "fed = yes\ncooked = yes\ntoured = yes" } else { &shown });
-        if lessons.begin(cfg.care, cat.diary.months >= WEANED) {
+        // As long as nobody has moved in there is nothing to show either.
+        if (cfg.met || plugin) && lessons.begin(cfg.care, cat.diary.months >= WEANED) {
             config::keep_lessons(&lessons.write());
         }
         let host = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, host(), w!("Catio"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)? };
@@ -316,6 +321,7 @@ impl App {
             icons: Reader::new(),
             paw: Paw::new(&studio, CAT)?,
             coins: Coins::new(&studio, CAT, &purse)?,
+            heap: Heap::new(&studio, CAT)?,
             purse,
             card: Card::new(&studio, ROOM, seed())?,
             park: Park::new(&studio, ROOM)?,
@@ -324,6 +330,7 @@ impl App {
             guide: Guide::new(&studio, CAT, ROOM, lessons)?,
             kitchen,
             greets: None,
+            folded: false,
             began: now,
             yarn,
             visitor,
@@ -358,7 +365,7 @@ impl App {
             sys::settle(!a.cfg.met);
         }
         if a.chooses() {
-            // Beside the paw you choose the cat that moves in. The room stays shut until you ask for it.
+            // In the middle of the screen you choose the cat that moves in. Before that there is none. The room stays shut until you ask for it.
             a.greets = Some(card::Kind::Breeds);
         }
         Ok(a)
@@ -505,11 +512,49 @@ impl App {
         }
         self.fetch();
         if self.chooses() && kind == card::Kind::Care {
-            // The cats to choose from come by themselves, and before the card of the one that is there.
-            self.card.raise();
+            // There is no cat yet that could have a card.
+            self.ask();
         } else if self.room.is_none() {
             self.greets = Some(kind);
         }
+    }
+    /// The cats to choose from, where you left off.
+    fn ask(&mut self) {
+        self.folded = false;
+        if self.card.is_open() {
+            self.card.raise();
+        } else {
+            self.greets = Some(self.card.choosing());
+        }
+    }
+    /// Nobody lives here yet: there is the paw, and the cats to choose from.
+    fn wait_for_one(&mut self, since: f32) {
+        if self.looked.elapsed() > Duration::from_millis(400) {
+            self.looked = Instant::now();
+            self.world = sys::look();
+            self.see_icons(&self.world.clone());
+            if sys::below_bar(self.layer.hwnd) {
+                self.raise();
+            }
+            self.with_smooth();
+        }
+        self.guide.hide();
+        if self.world.covered {
+            self.paw.hide();
+            self.tip.hide();
+            return;
+        }
+        self.card.stays = true;
+        if !self.card.is_open() && !self.folded && self.greets.is_none() {
+            // Something was in the way, and now it is not.
+            self.greets = Some(self.card.choosing());
+        }
+        if let Some(kind) = self.greets.take() {
+            self.card.open(kind, &self.world, self.by_paw());
+        }
+        self.card.frame(since.min(0.1), &self.world, &known(&self.cfg, &self.cat, &self.kitchen, &self.room, &self.purse));
+        self.paw.frame(since.min(0.25), self.card.is_open(), false);
+        self.tell(since);
     }
     /// The playroom, where one chooses a cat.
     fn open(&mut self) {
@@ -585,7 +630,7 @@ impl App {
     /// The cat goes, and the program too if it `ends`.
     fn farewell(&mut self, ends: bool) {
         self.ends = ends;
-        if self.away {
+        if self.away || self.chooses() {
             self.quit |= ends;
             return;
         }
@@ -649,7 +694,7 @@ impl App {
         }
         if self.chooses() {
             // First of all somebody has to move in.
-            return self.card.raise();
+            return self.ask();
         }
         if self.card.is_cat() || self.card.just_was(card::Kind::Care) {
             return self.card.close();
@@ -763,10 +808,11 @@ impl App {
             self.watch.asked = true;
             self.appear();
         }
-        if p == Close && self.chooses() {
-            // Put away by hand: then it is the one that is there.
-            self.cfg.met = true;
-            self.cfg.save();
+        if self.chooses() && matches!(p, Fold | Close) {
+            // Nobody has been chosen by that. The next start asks again, and until then the paw does.
+            self.folded = true;
+            self.quit |= p == Close;
+            return self.card.close();
         }
         match p {
             // First it has to be yours, and that is a click of its own.
@@ -901,6 +947,7 @@ impl App {
         self.bed.raise();
         self.paw.raise();
         self.coins.raise();
+        self.heap.raise();
         self.yarn.raise();
         self.visitor.raise();
         self.kitchen.raise_bowls();
@@ -1174,6 +1221,7 @@ impl App {
             }
             Ev::Call(PARK) => self.visit(self.by_paw()),
             Ev::Call(SLEEP | VISIT | STROLL | HIDE) if self.away || self.out => {}
+            Ev::Call(SLEEP | VISIT | STROLL | HIDE | FACES | TOYS) if self.chooses() => self.ask(),
             Ev::Call(SLEEP) => self.cat.lull(),
             Ev::Call(VISIT) => self.cat.invite(&self.world, &self.habits(), sys::night()),
             Ev::Call(STROLL) => self.cat.stroll_below(&self.world),
@@ -1208,6 +1256,7 @@ impl App {
     /// You have said yes to the cat on the card. The one you have only looks different from now on: its age, its photos and all the rest stay.
     fn adopt(&mut self) {
         let (who, kid) = self.card.choice();
+        let first = self.chooses();
         self.card.close();
         self.cfg.met = true;
         if kid == Some(false) {
@@ -1216,6 +1265,13 @@ impl App {
             self.remember();
         }
         self.change(Do::Cat(who));
+        if first {
+            // Only now it comes, and there is somebody to show around.
+            if self.guide.lessons.begin(self.cfg.care, self.weaned()) {
+                config::keep_lessons(&self.guide.lessons.write());
+            }
+            self.appear();
+        }
     }
     fn change(&mut self, d: Do) {
         let c = &mut self.cfg;
@@ -1257,7 +1313,7 @@ impl App {
                 // You are playing with it right now.
                 self.watch.asked = true;
             }
-            Do::Lang(l) => c.lang = Some(l),
+            Do::Lang(l) => c.lang = l,
             Do::Close => return self.close(),
             Do::Guide => {
                 self.guide.lessons = Lessons::default();
@@ -1346,7 +1402,7 @@ impl App {
             self.card.close();
             self.kitchen.release();
         }
-        if !self.away {
+        if !self.away && !self.chooses() {
             if self.cfg.care {
                 self.kitchen.goes.live(dt);
             }
@@ -1397,6 +1453,10 @@ impl App {
             }
             return;
         }
+        if self.chooses() {
+            return self.wait_for_one(since);
+        }
+        self.card.stays = false;
         let p = sys::pointer();
         if let Grab::Cat(x, y, _) = self.grab {
             if (p.0 - x).abs() + (p.1 - y).abs() > (6.0 * self.world.k) as i32 {
@@ -1434,6 +1494,7 @@ impl App {
             self.bed.hide();
             self.paw.hide();
             self.coins.hide();
+            self.heap.hide();
             self.kitchen.hide();
             // Out of sight a bowl does not stay any longer either.
             self.cat.ages(since);
@@ -1527,6 +1588,7 @@ impl App {
                 self.bed.away();
                 self.paw.hide();
                 self.coins.hide();
+                self.heap.hide();
                 self.kitchen.hide();
                 self.tip.hide();
             }
@@ -1546,6 +1608,9 @@ impl App {
         }
         if self.card.is_open() {
             return self.card.hint(&now);
+        }
+        if self.paw.mine(h) && self.chooses() {
+            return Some(Hint::new(self.paw.area()?, t("Choose a cat", "Chọn mèo"), t("Click to choose the one that moves in", "Bấm để chọn bé mèo của bạn")));
         }
         if self.paw.mine(h) {
             let name = if now.name.is_empty() { t("Your cat", "Mèo của bạn") } else { now.name };
@@ -1587,11 +1652,6 @@ impl App {
             Some(r) => Some(r.whole()).filter(|_| r.stands()),
             None => self.paw.area(),
         };
-        self.card.stays = self.chooses();
-        if self.chooses() && !self.card.is_open() && !self.elsewhere() && !self.world.covered {
-            // Something was in the way, and now it is not.
-            self.greets = Some(card::Kind::Breeds);
-        }
         if let Some(kind) = self.greets.filter(|_| by.is_some()) {
             self.greets = None;
             if let Some(a) = by {
@@ -1623,6 +1683,16 @@ impl App {
         }
         self.paw.frame(dt, self.card.is_cat() || self.guide.at_paw(), wants[0] || wants[1]);
         let x = self.paw_x();
+        // The bubble in the corner stays clear of what stands there.
+        let end = self.world.left + Heap::wide(&self.world);
+        let coins = self.cfg.care && (0..self.purse.piles().len()).any(|i| self.coins.middle(i, &self.world, &self.purse).0 - 30.0 * self.world.k < end);
+        let bed = self.world.nest.is_some_and(|n| n.up && n.x - n.ends < end);
+        let tall = match () {
+            _ if bed => 96.0 * self.habits().s,
+            _ if coins => 40.0 * self.world.k,
+            _ => 0.0,
+        };
+        self.heap.frame(dt, &self.world, self.cat.relieves(), tall);
         let to = self.paw.area().map_or((x, self.world.bottom), |a| ((a.0 + a.2) / 2.0, (a.1 + a.3) / 2.0));
         // What lies there waits for you, too, but out of sight.
         let none = Purse::default();
@@ -1840,7 +1910,14 @@ impl App {
                 _ if self.out => 12.0,
                 _ => 1.0,
             }
-        } else if self.kitchen.busy() || self.shop.moving() || self.card.moving() || self.coins.moving() || self.tip.busy() {
+        } else if self.chooses() {
+            match () {
+                _ if self.world.covered => 3.0,
+                _ if self.card.moving() || self.tip.busy() => 60.0,
+                _ if self.card.is_open() => 30.0,
+                _ => 12.0,
+            }
+        } else if self.kitchen.busy() || self.shop.moving() || self.card.moving() || self.coins.moving() || self.heap.moving() || self.tip.busy() {
             60.0
         } else if (self.card.is_open() || self.shop.is_open()) && !self.world.covered {
             30f32.max(self.cat.pace())
@@ -1976,8 +2053,8 @@ pub fn run(plugin: bool, what: Option<usize>) -> Result<()> {
         // Taken out first: closing windows calls back into this file.
         let app = APP.take();
         if let Some(mut a) = app {
-            // While it was away nothing new happened to it.
-            if !a.away {
+            // While it was away nothing new happened to it, and one that nobody has chosen has not lived yet.
+            if !a.away && !a.chooses() {
                 a.remember();
             }
             a.icon(false);
@@ -2337,6 +2414,8 @@ mod tests {
         a.icon(false);
         hand(a.world.left + 600.0, a.world.top + 200.0);
         let t = Instant::now();
+        // Somebody who has never been shown around.
+        a.guide.lessons = Lessons::default();
         // Started by hand it asks for its card, and that has to wait.
         a.greet(card::Kind::Care);
         while !a.card.is(card::Kind::Breeds) && t.elapsed().as_secs() < 12 {
@@ -2344,10 +2423,32 @@ mod tests {
         }
         assert!(a.card.is(card::Kind::Breeds) && a.room.is_none());
         photo("m0-breeds", &a);
+        // It is in the middle of the screen, and nobody lives here yet.
+        let nobody = |a: &App| unsafe { [a.layer.hwnd, a.yarn.hwnd, a.visitor.hwnd].iter().all(|h| !IsWindowVisible(*h).as_bool()) } && !Config::load().met;
+        let (at, w) = (a.card.whole(), &a.world);
+        assert!(((at.0 + at.2) - (w.left + w.right)).abs() < 4.0 && ((at.1 + at.3) - (w.top + w.floor)).abs() < 4.0, "{at:?}");
+        assert!(nobody(&a));
         // Whatever comes in between, it is there again, and the next start would ask, too.
         a.card.close();
         go(&mut a, 0.4);
-        assert!(a.card.is(card::Kind::Breeds) && a.guide.shows().is_none() && !Config::load().met);
+        assert!(a.card.is(card::Kind::Breeds) && a.guide.shows().is_none() && nobody(&a));
+        // Folded it stays away, until the paw is clicked. Nobody is chosen by that.
+        while a.paw.area().is_none() && t.elapsed().as_secs() < 12 {
+            go(&mut a, 0.1);
+        }
+        let ((x, y), h) = (a.card.middle(card::Pick::Fold), a.card.window());
+        a.event(Ev::Move(h.0 as isize, x, y));
+        photo("m0-fold", &a);
+        tap(&mut a, h);
+        go(&mut a, 1.0);
+        assert!(!a.card.is_open() && nobody(&a) && !a.quit);
+        photo("m0-folded", &a);
+        let (paw, area) = (a.paw.window(), a.paw.area().expect("the paw has a place"));
+        hand((area.0 + area.2) / 2.0, (area.1 + area.3) / 2.0);
+        tap(&mut a, paw);
+        go(&mut a, 0.6);
+        assert!(a.card.is(card::Kind::Breeds) && nobody(&a));
+        hand(a.world.left + 600.0, a.world.top + 200.0);
         let press = |a: &mut App, p: card::Pick| {
             let ((x, y), h) = (a.card.middle(p), a.card.window());
             a.event(Ev::Move(h.0 as isize, x, y));
@@ -2366,11 +2467,19 @@ mod tests {
         photo("m1-kitten", &a);
         press(&mut a, card::Pick::Raise(false));
         photo("m2-grown", &a);
+        assert!(a.guide.shows().is_none() && a.guide.lessons.write().contains("starts = 0"));
         press(&mut a, card::Pick::Adopt);
         assert!(a.cfg.who() == (5, 1) && !a.card.is_open() && Config::load().met);
         assert!(a.cat.diary.months >= crate::clock::GROWN && a.cat.diary.young() == 0.0 && a.purse.due().is_none());
         go(&mut a, 1.0);
         photo("m3-lives", &a);
+        assert!(unsafe { IsWindowVisible(a.layer.hwnd) }.as_bool());
+        // Now there is somebody to show around, and not before.
+        assert!(a.guide.shows().is_some());
+        a.guide.lessons = Lessons::parse("fed = yes
+cooked = yes
+toured = yes");
+        go(&mut a, 0.4);
         // From now on it is the same cat, whatever it looks like and however often it changes, a kitten as well as a grown one.
         for (i, (months, who)) in [(2.0, (3, 0)), (2.0, (0, 1)), (30.0, (7, 0)), (30.0, (5, 1))].into_iter().enumerate() {
             a.cat.diary.months = months;
@@ -2389,6 +2498,23 @@ mod tests {
             assert!((a.cat.diary.months - months).abs() < 0.1 && a.cat.diary.with_you >= was.1 && (a.cat.mind.bond.points() - was.2).abs() < 1.0);
         }
         photo("m4-again", &a);
+        sys::HAND.set(None);
+    }
+    /// Closing the cats to choose from ends the program. No cat is chosen, and none is kept.
+    #[test]
+    #[ignore = "it shows the cats to choose from on your screen for a second"]
+    fn to_close_the_choice_chooses_nobody() {
+        assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
+        register().unwrap();
+        let mut a = App::new(false).unwrap();
+        a.icon(false);
+        hand(a.world.left + 600.0, a.world.top + 200.0);
+        go(&mut a, 0.6);
+        assert!(a.card.is(card::Kind::Breeds));
+        let ((x, y), h) = (a.card.middle(card::Pick::Close), a.card.window());
+        a.event(Ev::Move(h.0 as isize, x, y));
+        tap(&mut a, h);
+        assert!(a.quit && !a.card.is_open() && !Config::load().met && config::mind().is_none() && config::care().is_empty());
         sys::HAND.set(None);
     }
     /// The room stands on the bar and is no part of it, so the paw stays where it is.
@@ -2422,6 +2548,7 @@ mod tests {
         assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
         register().unwrap();
         Decor::default().save();
+        Config { met: true, ..Config::load() }.save();
         let mut a = App::new(false).unwrap();
         a.icon(false);
         hand(a.world.left + 600.0, a.world.top + 200.0);

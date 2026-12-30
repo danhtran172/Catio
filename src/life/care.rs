@@ -60,6 +60,8 @@ pub struct Care {
     vain: u32,
     pub asking: Option<(Wish, f32)>,
     pub(super) errand: Option<Errand>,
+    /// It has to go, and that is what it is out for, or one of the things.
+    relieves: bool,
     /// The bowl it is at or on its way to, how hungry it came there, and how much it had of it.
     pub(super) at: Option<usize>,
     came: f32,
@@ -87,7 +89,7 @@ pub struct Care {
 }
 impl Default for Care {
     fn default() -> Care {
-        Care { kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, at: None, came: 0.0, had: 0.0, refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
+        Care { kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
     }
 }
 
@@ -115,7 +117,10 @@ impl Cat {
     }
     fn build(&self) -> Build {
         let (born, aged) = (self.care.born, aged(self.diary.months));
-        Build { burns: 1.0 - 0.15 * self.mind.nature.lazy, hair: self.care.hair, pace: (born.0 * aged.0, born.1 * aged.1) }
+        let pace = (born.0 * aged.0, born.1 * aged.1);
+        // Large and bare breeds need more than they eat, plump and old cats less, and a kitten puts a lot of it into growing.
+        let burns = 1.0 - 0.15 * self.mind.nature.lazy + HEARTY * (pace.0 - 1.0) + GROWS * self.diary.young();
+        Build { burns, hair: self.care.hair, pace }
     }
     /// All that pulls at it right now.
     pub fn feels(&self, night: bool) -> Feel {
@@ -198,6 +203,10 @@ impl Cat {
     /// It is outside, behind the corner. Nothing of it can be seen.
     pub fn outside(&self) -> bool {
         matches!(self.care.errand, Some(Errand::Gone(_)))
+    }
+    /// And what it does there is nothing to look at.
+    pub fn relieves(&self) -> bool {
+        self.outside() && self.care.relieves
     }
     /// How eagerly it looks for coins, and the more so the more agile it is. Not at all while it has other worries.
     pub fn zeal(&self) -> f32 {
@@ -425,7 +434,7 @@ impl Cat {
         self.plan.clear();
         (self.trip, self.upset, self.stops, self.petted) = (None, false, 0, 0.0);
         self.care.at = None;
-        self.care.errand = Some(Errand::Off);
+        (self.care.errand, self.care.relieves) = (Some(Errand::Off), self.needs.heavy());
     }
     /// Not outside yet? Then it does not go.
     pub(super) fn stays_in(&mut self) {
@@ -574,7 +583,8 @@ impl Cat {
                 self.trip = None;
                 run(self, -1.0);
                 if self.x < w.left - 75.0 * h.s {
-                    self.care.errand = Some(Errand::Gone(self.dice.between(FETCHES.0, FETCHES.1)));
+                    let (from, to) = if self.care.relieves { BUSY } else { FETCHES };
+                    self.care.errand = Some(Errand::Gone(self.dice.between(from, to)));
                     (self.says, self.motes) = (None, vec![]);
                 }
             }
@@ -583,6 +593,9 @@ impl Cat {
                 self.care.errand = Some(Errand::Gone(left - dt));
             }
             Errand::Gone(_) => {
+                if std::mem::take(&mut self.care.relieves) {
+                    self.needs.relieve();
+                }
                 self.care.load = self.care.due.filter(|_| self.may_bring(w, s));
                 self.care.errand = Some(Errand::Back);
             }
@@ -658,6 +671,11 @@ impl Cat {
             if need > 0.45 && self.fetch(i, false, h) {
                 return true;
             }
+        }
+        // It needs nobody for that, and leaves nothing for you to do.
+        if self.needs.heavy() && !room && self.awake() && !self.low && self.free() && self.care.asking.is_none() {
+            self.goes_out();
+            return true;
         }
         for w in [wish, Wish::Eat, Wish::Drink] {
             if f.asks(w) && self.needs_you(w) && self.care.asks <= 0.0 && here && self.awake() && !self.temper.moody() {
@@ -966,6 +984,40 @@ mod tests {
         });
         assert!(said.contains(&words::TASTY) && !said.contains(&words::FED), "{said:?}");
     }
+    /// A few minutes after a meal it runs off the screen, once, and comes back. Nothing is left for you to do.
+    #[test]
+    fn it_goes_out_after_a_meal_and_nobody_has_to_clean_up() {
+        for seed in 1..9 {
+            let (mut c, w) = cat(seed);
+            c.needs.full = 0.2;
+            assert!(until(&mut c, &w, &HERE, 120.0, |c| c.outside()).is_none(), "{seed}: on an empty stomach");
+            bowl(&mut c, &w, Food::Kibble);
+            assert!(until(&mut c, &w, &HERE, 60.0, |c| c.care.had > 0.9).is_some(), "{seed}");
+            // It may sleep on it first.
+            let gone = until(&mut c, &w, &HERE, 3600.0, |c| c.outside());
+            assert!(gone.is_some_and(|t| t > 120.0) && c.relieves() && c.x < w.left, "{seed}: {gone:?} {}", c.x);
+            let mut said = false;
+            let back = until(&mut c, &w, &HERE, 40.0, |c| {
+                said |= c.says.is_some();
+                !c.outside()
+            });
+            assert!(back.is_some_and(|t| (BUSY.0 - 0.2..BUSY.1 + 0.2).contains(&t)) && !said && !c.needs.heavy() && !c.relieves(), "{seed}: {back:?}");
+            assert!(until(&mut c, &w, &HERE, 20.0, |c| !c.errs() && c.x > w.left).is_some() && c.care.asking.is_none() && c.care.laid.is_none(), "{seed}");
+            assert!(until(&mut c, &w, &HERE, 900.0, |c| c.outside()).is_none(), "{seed}: twice");
+        }
+    }
+    /// It has to go, and there are coins to be had: one way for both.
+    #[test]
+    fn it_brings_coins_from_there_too() {
+        let hand = Sense { pointer: (900.0, 500.0), ..HERE };
+        let (mut c, w) = cat(3);
+        bowl(&mut c, &w, Food::Kibble);
+        c.needs.read("bowel", "1");
+        c.care.due = Some(3);
+        assert!(until(&mut c, &w, &hand, 120.0, |c| c.relieves()).is_some());
+        assert!(until(&mut c, &w, &hand, 90.0, |c| c.care.laid.is_some()).is_some());
+        assert!(c.care.laid.unwrap().1 == 3 && !c.needs.heavy() && !c.errs());
+    }
     /// It stands closer to the bowl, so that its nose is in it, and it is as small as it is old.
     #[test]
     fn a_kitten_reaches_its_bowl() {
@@ -1043,16 +1095,14 @@ mod tests {
         c.dishes[0].as_mut().unwrap().age = DISH_STAYS;
         assert_eq!(until(&mut c, &w, &HERE, 20.0, |c| c.act == Act::Eat), None);
     }
-    /// However much it eats, it stays here. Only for coins it goes, and is soon back.
+    /// With nothing in its belly it stays here. For coins it goes, and is soon back.
     #[test]
     fn it_goes_only_for_coins_and_comes_back() {
         for seed in 1..8 {
             let (mut c, w) = cat(seed);
-            for _ in 0..4 {
-                c.needs.eat(Food::Kibble, 1.0);
-                assert_eq!(until(&mut c, &w, &HERE, 200.0, |c| c.errs()), None, "{seed}");
-            }
+            assert_eq!(until(&mut c, &w, &HERE, 800.0, |c| c.errs()), None, "{seed}");
             c.goes_out();
+            assert!(!c.care.relieves);
             assert!(until(&mut c, &w, &HERE, 40.0, |c| c.outside()).is_some(), "{seed}: {:?} {}", c.act, c.x);
             let mut words = 0;
             let back = until(&mut c, &w, &HERE, 20.0, |c| {
@@ -1308,6 +1358,23 @@ mod tests {
                 }
             }
         }
+    }
+    /// The same life makes some breeds fatter than others, and old and lazy cats fatter than young and lively ones.
+    #[test]
+    fn who_gets_fat_is_a_matter_of_breed_age_and_character() {
+        let burns = |breed: &str, months: f64, lazy: f32| {
+            let (mut c, _) = cat(3);
+            c.care.born = crate::body::born(breed);
+            c.diary.months = months;
+            c.mind.nature.lazy = lazy;
+            c.build().burns
+        };
+        let plain = burns("moggy", 36.0, 0.0);
+        assert!((plain - 1.0).abs() < 1e-4);
+        assert!(burns("persian", 36.0, 0.0) < plain && burns("british", 36.0, 0.0) < plain && burns("sphynx", 36.0, 0.0) > plain && burns("bengal", 36.0, 0.0) > plain);
+        assert!(burns("moggy", 100.0, 0.0) < plain && burns("moggy", 36.0, 1.0) < plain && burns("moggy", 36.0, -1.0) > plain);
+        // A kitten grows of it, and the less so the older it gets.
+        assert!([1.0, 3.0, 6.0, 12.0, 60.0].map(|m| burns("moggy", m, 0.0)).windows(2).all(|b| b[1] < b[0]));
     }
     #[test]
     fn three_portions_too_many_show_and_running_takes_them_off() {

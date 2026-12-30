@@ -40,6 +40,10 @@ struct Sum {
     hungry: f32,
     asleep: f32,
     ran: f32,
+    walked: f32,
+    fit: f32,
+    /// Its shape every twelve hours.
+    goes: Vec<f32>,
 }
 /// So many hours with the program on. Everything is for one of them, but the shape, the stock and how agile it is, which are on average.
 fn days(who: &Who, seed: u64, hours: u32, months: f64) -> Sum {
@@ -110,6 +114,11 @@ fn days(who: &Who, seed: u64, hours: u32, months: f64) -> Sum {
         s.agile += c.needs.agile;
         s.stock += p.all() as f32;
         s.shape += if i > all / 2 { 2.0 * c.needs.shape } else { 0.0 };
+        s.fit += c.needs.fit;
+        s.walked += (c.awake() && matches!(c.act, Act::Walk | Act::Trot | Act::Sneak | Act::Climb)) as u32 as f32;
+        if (i + 1) % (12 * 72000) == 0 {
+            s.goes.push(c.needs.shape);
+        }
         s.starved += c.needs.starving() as u32 as f32;
         s.hungry += (c.needs.hunger() > HUNGRY) as u32 as f32;
         s.asleep += !c.awake() as u32 as f32;
@@ -117,7 +126,7 @@ fn days(who: &Who, seed: u64, hours: u32, months: f64) -> Sum {
     s.ran = c.diary.ran / 60.0 / hours as f32;
     s.coins = (purse.coins() - had) as f32 / hours as f32;
     s.meals.iter_mut().for_each(|m| *m /= hours as f32);
-    [&mut s.agile, &mut s.stock, &mut s.shape, &mut s.starved, &mut s.hungry, &mut s.asleep].into_iter().for_each(|v| *v /= all as f32);
+    [&mut s.agile, &mut s.stock, &mut s.shape, &mut s.starved, &mut s.hungry, &mut s.asleep, &mut s.fit, &mut s.walked].into_iter().for_each(|v| *v /= all as f32);
     s
 }
 /// `cargo test days_with -- --ignored --nocapture`
@@ -131,6 +140,29 @@ fn days_with_everybody() {
     let jobs: Vec<_> = all.into_iter().map(|w| std::thread::spawn(move || (1..=2).map(|s| (w.name, days(&w, s, 24, 30.0))).collect::<Vec<_>>())).collect();
     for (name, s) in jobs.into_iter().flat_map(|j| j.join().unwrap()) {
         println!("{name:9} meals/h {:.2} {:.2?} games {:?} spilt {} shut {} stock {:.1} agile {:.2} coins/h {:.1} shape {:.2} starved {:.2} hungry {:.2} asleep {:.2} ran {:.1}", s.meals.iter().sum::<f32>(), s.meals, s.games, s.spilt, s.shut, s.stock, s.agile, s.coins, s.shape, s.starved, s.hungry, s.asleep, s.ran);
+    }
+}
+/// `cargo test weeks_with -- --ignored --nocapture`: what a way of life makes of it in the long run.
+#[test]
+#[ignore = "to look at"]
+fn weeks_with_a_sluggish_one_and_a_fit_one() {
+    let on = |name, only: Option<Food>, plays| Who { name, only, plays, looks: 30, ..FAIR };
+    let never = 100_000;
+    let all = [
+        (on("fish, play", None, 30), 30.0),
+        (on("fish, none", None, never), 30.0),
+        (on("kibble, much", Some(Food::Kibble), 8), 30.0),
+        (on("kibble, play", Some(Food::Kibble), 30), 30.0),
+        (on("kibble, some", Some(Food::Kibble), 90), 30.0),
+        (on("kibble, none", Some(Food::Kibble), never), 30.0),
+        (on("old, play", None, 30), 120.0),
+        (on("old, none", None, never), 120.0),
+        (on("kitten", Some(Food::Kibble), 30), 3.5),
+        (on("kitten, none", Some(Food::Kibble), never), 3.5),
+    ];
+    let jobs: Vec<_> = all.into_iter().map(|(w, m)| std::thread::spawn(move || (w.name, days(&w, 1, 72, m)))).collect();
+    for (name, s) in jobs.into_iter().map(|j| j.join().unwrap()) {
+        println!("{name:13} agile {:.2} ran {:.1} walked {:.3} fit {:.2} hungry {:.2} shape {:.2} {:.2?}", s.agile, s.ran, s.walked, s.fit, s.hungry, s.shape, s.goes);
     }
 }
 /// From one time that this happens to the next, in minutes.
@@ -211,8 +243,10 @@ fn it_lives_like_a_cat_only_three_times_as_fast() {
 #[test]
 fn everybody_gets_along() {
     let glut = Who { spoils: Some(10), plays: 240, ..KEEN };
-    let jobs = [CLUMSY, FAIR, KEEN, glut].map(|w| std::thread::spawn(move || days(&w, 1, 30, 30.0)));
-    let [clumsy, fair, keen, glut] = jobs.map(|j| j.join().unwrap());
+    // Only kibble, whenever it is hungry, and nobody ever plays with it.
+    let couch = Who { only: Some(Food::Kibble), plays: 100_000, ..FAIR };
+    let jobs = [CLUMSY, FAIR, KEEN, glut, couch].map(|w| std::thread::spawn(move || days(&w, 1, 30, 30.0)));
+    let [clumsy, fair, keen, glut, couch] = jobs.map(|j| j.join().unwrap());
     for s in [&clumsy, &fair, &keen] {
         let all = s.meals.iter().sum::<f32>();
         // It never starves, and stays just right.
@@ -225,4 +259,6 @@ fn everybody_gets_along() {
     assert!(keen.coins > clumsy.coins && fair.coins > clumsy.coins && fair.agile > clumsy.agile, "{clumsy:?} {fair:?} {keen:?}");
     // Whoever puts a bowl before it all the time has a fat cat.
     assert!(glut.shape > 2.3 && glut.shape > keen.shape + 0.4, "{glut:?}");
+    // And so has whoever lets it lie about, though it never gets too much. But it takes a while, and it is no ball.
+    assert!(couch.agile < 0.15 && couch.shape > fair.shape + 0.25 && couch.shape < glut.shape && couch.goes[0] < couch.goes[1], "{couch:?}");
 }

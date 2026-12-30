@@ -122,6 +122,8 @@ pub enum Pick {
     Turn,
     Raise(bool),
     Adopt,
+    /// Into the paw, as long as nobody has chosen. Closing it then is the end of the program.
+    Fold,
     Close,
 }
 /// What the card has to know.
@@ -451,6 +453,23 @@ fn spots(kind: Kind, care: bool) -> Vec<(Box2, Pick)> {
         Kind::Game => vec![(arcade::button(field()), Pick::Push), close],
     }
 }
+/// The same with the button that folds it into the paw. It stands before the last one, so that all the others keep their numbers.
+fn all_spots(kind: Kind, care: bool, folds: bool) -> Vec<(Box2, Pick)> {
+    let mut all = spots(kind, care);
+    if folds {
+        all.insert(all.len() - 1, (bx(RIM + size(kind).0 - 74.0, RIM + 9.0, 28.0, 28.0), Pick::Fold));
+    }
+    all
+}
+/// The cats to choose from, on every side of them.
+fn picks(kind: Kind) -> bool {
+    matches!(kind, Kind::Breeds | Kind::Coats | Kind::Meet(_))
+}
+/// In the middle of the screen, above the bar.
+fn amid(w: &World, size: (f32, f32)) -> (f32, f32) {
+    let of = |from: f32, to: f32, long: f32| (from + (to - from - (long + 2.0 * RIM) * w.k) / 2.0).round();
+    (of(w.left, w.right, size.0), of(w.top, w.floor, size.1))
+}
 /// Where the chosen cat stands, and what there is to decide beside it.
 fn turntable() -> Box2 {
     bx(RIM + 12.0, RIM + HEAD, 268.0, 2.0 * CAT.1 + 2.0)
@@ -530,6 +549,8 @@ struct View {
     room: bool,
     /// You look after it.
     care: bool,
+    /// There is a button to fold it.
+    folds: bool,
     coins: u32,
     /// Whose colour it is about, and where that is on the two strips.
     picked: Option<usize>,
@@ -587,6 +608,7 @@ fn view(kind: Kind, now: &Now, over: Option<usize>, focus: Option<usize>, dark: 
         buys: None,
         room: now.room,
         care: now.cfg.care,
+        folds: false,
         coins: if matches!(kind, Kind::Care | Kind::Stove | Kind::Dress | Kind::Rack(..)) { now.coins } else { 0 },
         picked: None,
         tone: (0.0, 0.5),
@@ -730,7 +752,7 @@ impl Card {
     }
     /// The pointer is on one of the cats to choose from.
     fn lively(&self) -> bool {
-        matches!(self.kind, Kind::Breeds | Kind::Coats) && self.over().is_some_and(|i| matches!(spots(self.kind, self.care)[i].1, Pick::Breed(_) | Pick::Coat(_)))
+        matches!(self.kind, Kind::Breeds | Kind::Coats) && self.over().is_some_and(|i| matches!(self.spots()[i].1, Pick::Breed(_) | Pick::Coat(_)))
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -738,7 +760,7 @@ impl Card {
     /// The middle of what one clicks for this, in the window.
     #[cfg(test)]
     pub fn middle(&self, p: Pick) -> (i32, i32) {
-        let r = spots(self.kind, self.care).into_iter().find(|s| s.1 == p).unwrap().0;
+        let r = self.spots().into_iter().find(|s| s.1 == p).unwrap().0;
         (((r.x + r.w / 2.0) * self.k - self.cut()) as i32, ((r.y + r.h / 2.0) * self.k) as i32)
     }
     #[cfg(test)]
@@ -785,10 +807,26 @@ impl Card {
         (self.by, self.k, self.open) = (by, w.k, true);
         self.turn(kind, w);
     }
+    /// Nobody has chosen a cat yet, so it stays until you put it away yourself.
+    fn folds(&self) -> bool {
+        self.stays && matches!(self.kind, Kind::Settings | Kind::Breeds | Kind::Coats | Kind::Meet(_))
+    }
+    fn spots(&self) -> Vec<(Box2, Pick)> {
+        all_spots(self.kind, self.care, self.folds())
+    }
+    /// The cats to choose from are in the middle of the screen, and so are the settings on the way to them. All the rest is beside what it belongs to.
+    fn stand(&mut self, w: &World) {
+        let size = size(self.kind);
+        self.at = if picks(self.kind) || self.folds() { amid(w, size) } else { faces::beside(w, self.by, size) };
+    }
+    /// Which side of the choice it was on when it was folded, to go on there.
+    pub fn choosing(&self) -> Kind {
+        if picks(self.kind) { self.kind } else { Kind::Breeds }
+    }
     fn turn(&mut self, kind: Kind, w: &World) {
         self.done(true);
-        self.at = faces::beside(w, self.by, size(kind));
         (self.kind, self.mouse, self.focus, self.shown) = (kind, (-9.0, -9.0), None, None);
+        self.stand(w);
         // What was clicked up to now does not count.
         self.waits = true;
         self.pulls = None;
@@ -1008,7 +1046,7 @@ impl Card {
         (sys::area(self.layer.hwnd.0 as isize).0 - self.at.0).clamp(0.0, RIM * self.k)
     }
     fn over(&self) -> Option<usize> {
-        spots(self.kind, self.care).iter().position(|s| seen(s).is_some_and(|r| r.has(self.mouse.0, self.mouse.1)))
+        self.spots().iter().position(|s| seen(s).is_some_and(|r| r.has(self.mouse.0, self.mouse.1)))
     }
     /// True over something to click.
     pub fn mouse(&mut self, x: i32, y: i32, now: &Now) -> bool {
@@ -1020,7 +1058,7 @@ impl Card {
         if was != over {
             self.focus = None;
         }
-        over.is_some_and(|i| self.can(spots(self.kind, self.care)[i].1, now))
+        over.is_some_and(|i| self.can(self.spots()[i].1, now))
     }
     pub fn leave(&mut self) {
         self.mouse = (-9.0, -9.0);
@@ -1035,12 +1073,12 @@ impl Card {
     pub fn press(&mut self, now: &Now) -> Option<Pick> {
         self.care = now.cfg.care;
         let now = &self.with(now);
-        if self.kind == Kind::Game && self.over().is_none_or(|i| spots(self.kind, self.care)[i].1 == Pick::Push) {
+        if self.kind == Kind::Game && self.over().is_none_or(|i| self.spots()[i].1 == Pick::Push) {
             self.tap();
             return None;
         }
         let i = self.over()?;
-        let p = spots(self.kind, self.care)[i].1;
+        let p = self.spots()[i].1;
         if let (Pick::Slide, Kind::Rack(slot, by)) = (p, self.kind) {
             // Beside the thumb it comes to the pointer.
             let t = thumb(slot, by);
@@ -1057,7 +1095,7 @@ impl Card {
         self.pick(i, now)
     }
     fn pick(&mut self, i: usize, now: &Now) -> Option<Pick> {
-        let p = spots(self.kind, self.care).get(i)?.1;
+        let p = self.spots().get(i)?.1;
         // A click anywhere else is the end of the name.
         self.done(true);
         match p {
@@ -1174,6 +1212,10 @@ impl Card {
             return None;
         }
         if key == VK_ESCAPE {
+            if self.folds() && matches!(self.kind, Kind::Breeds | Kind::Settings) {
+                // Out of the way, and not the end of the program.
+                return Some(Pick::Fold);
+            }
             // One step back, and only then away.
             if matches!(self.kind, Kind::Rack(..)) {
                 self.parts();
@@ -1214,7 +1256,7 @@ impl Card {
             (VK_DOWN, Some(i)) if i < pegs && i / PEGS < (pegs - 1) / PEGS => Some((i + PEGS).min(pegs - 1)),
             _ => None,
         };
-        let mut all = spots(self.kind, self.care);
+        let mut all = self.spots();
         all.iter_mut().enumerate().filter(|(i, s)| self.focus != Some(*i) && seen(s).is_none()).for_each(|(_, s)| s.0.x += 9e3);
         let first = if let Kind::Rack(_, by) = self.kind { (by / PEG.1).round() as usize * PEGS } else { 0 };
         let to = row.unwrap_or_else(|| self.focus.map_or(first, |i| next(i, key, &all)));
@@ -1295,7 +1337,8 @@ impl Card {
             return None;
         }
         if std::mem::take(&mut self.turned) {
-            (self.at, self.shown) = (faces::beside(w, self.by, size(self.kind)), None);
+            self.stand(w);
+            self.shown = None;
         }
         let mine = now.who;
         let now = &self.with(now);
@@ -1313,7 +1356,7 @@ impl Card {
         let first = self.front == 0;
         let grows = self.age < GROWS;
         self.age += dt;
-        let looked = self.over().or(self.focus).and_then(|i| spots(self.kind, self.care).get(i).map(|s| s.1));
+        let looked = self.over().or(self.focus).and_then(|i| self.spots().get(i).map(|s| s.1));
         let (k, of) = (self.k, size(self.kind));
         let (left, top) = (self.at.0 + RIM * k, self.at.1 + RIM * k);
         self.aside.frame(dt, looked.and_then(|p| about(p, now)), (left, top, left + of.0 * k, top + of.1 * k), w);
@@ -1323,6 +1366,7 @@ impl Card {
         }
         (v.picked, v.tone, v.buys) = (self.picked(now), self.tone(now), self.buys());
         v.mine = mine;
+        v.folds = self.folds();
         if matches!(self.kind, Kind::Meet(_)) {
             (v.spin, v.kid) = (self.spin, self.kid);
         }
@@ -1358,7 +1402,7 @@ impl Card {
         if !self.open || self.age < GROWS || self.turned {
             return None;
         }
-        let all = spots(self.kind, self.care).into_iter().filter(|s| so(s.1)).map(|s| s.0);
+        let all = self.spots().into_iter().filter(|s| so(s.1)).map(|s| s.0);
         let r = all.reduce(|a, b| {
             let (x, y) = (a.x.min(b.x), a.y.min(b.y));
             bx(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
@@ -1372,7 +1416,7 @@ impl Card {
     }
     /// And at the first thing one can have from the fridge or cook right now, without buying it.
     pub fn first(&self, now: &Now) -> Option<Area> {
-        let p = spots(self.kind, self.care).into_iter().map(|s| s.1).find(|p| match p {
+        let p = self.spots().into_iter().map(|s| s.1).find(|p| match p {
             Pick::Cook(f) => now.dishes[*f as usize] && can(*p, self.kind, now),
             Pick::Serve(_) => can(*p, self.kind, now),
             _ => false,
@@ -1381,7 +1425,7 @@ impl Card {
     }
     /// Which side of it that is for the guide.
     pub fn side(&self) -> Side {
-        let any = |so: fn(&Pick) -> bool| spots(self.kind, self.care).iter().any(|s| so(&s.1));
+        let any = |so: fn(&Pick) -> bool| self.spots().iter().any(|s| so(&s.1));
         match self.kind {
             _ if !self.open => Side::None,
             Kind::Care => Side::Care,
@@ -1406,7 +1450,7 @@ impl Card {
             Some(Hint::new((x, y, x + r.w * self.k, y + r.h * self.k), title, line))
         };
         if let Some(i) = self.over().or(self.focus) {
-            let s = spots(self.kind, self.care)[i];
+            let s = self.spots()[i];
             let (r, p) = (seen(&s)?, s.1);
             let (title, line) = says(p, self.kind, &self.with(now))?;
             return on(r, &title, &line);
@@ -1636,7 +1680,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         wardrobe(pen, c, v);
     }
     if matches!(v.kind, Kind::Meet(_)) {
-        meet(pen, c, v, looked.map(|i| spots(v.kind, v.care)[i].1));
+        meet(pen, c, v, looked.map(|i| all_spots(v.kind, v.care, v.folds)[i].1));
     }
     if let Kind::Album(at, of) = v.kind {
         let bright = if v.dark { YARN } else { 0xc07a10 };
@@ -1657,7 +1701,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         }
     }
     if let Some(p) = &v.prefs {
-        let at = looked.map(|i| spots(v.kind, v.care)[i].1).and_then(|p| if let Pick::Set(i) = p { Some(i) } else { None });
+        let at = looked.map(|i| all_spots(v.kind, v.care, v.folds)[i].1).and_then(|p| if let Pick::Set(i) = p { Some(i) } else { None });
         p.paint(pen, c, RIM + 12.0, RIM + HEAD + WHO, WIDE - 24.0, at, v.vi);
     }
     if let Some(p) = play {
@@ -1686,7 +1730,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         let line = if v.vi { format!("Đủ {WEANED} tháng tuổi, mèo ăn được mọi món") } else { format!("From {WEANED} months on it eats everything") };
         pen.text(&line, bx(RIM + 12.0, RIM + high - LATER - 9.0, wide - 24.0, LATER), FONT, 11.0, 400, Align::Center, ink(c.dim));
     }
-    for (i, (r, pick)) in spots(v.kind, v.care).into_iter().enumerate() {
+    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds).into_iter().enumerate() {
         let on = looked == Some(i);
         let x = r.x + r.w / 2.0;
         match pick {
@@ -1733,6 +1777,12 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
                 pen.text(&left, bx(r.x, r.y + 65.0, r.w, 16.0), FONT, 11.0, 400, Align::Center, ink(c.dim));
             }
             Pick::Set(_) | Pick::Push => {}
+            Pick::Fold => {
+                if on {
+                    pen.round_box(r, 14.0, ink(c.track));
+                }
+                pen.text("\u{E921}", r, ICONS, 11.0, 400, Align::Center, ink(if on { c.text } else { c.dim }));
+            }
             Pick::Close => {
                 if on {
                     pen.round_box(r, 14.0, ink(c.track));
@@ -1936,7 +1986,7 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
         }
         pen.text("\u{E76C}", bx(r.x, half(0).y + 26.0, r.w, 20.0), ICONS, 12.0, 400, Align::Center, ink(c.dim));
     }
-    for (b, p) in spots(v.kind, v.care) {
+    for (b, p) in all_spots(v.kind, v.care, v.folds) {
         let on = at == Some(p);
         match p {
             Pick::Raise(kid) => {
@@ -1970,7 +2020,7 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
 /// The cat, what it is called, and what else there is to know and to see.
 fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
     let t = |en: &'static str, vi: &'static str| if v.vi { vi } else { en };
-    let all = spots(v.kind, v.care);
+    let all = all_spots(v.kind, v.care, v.folds);
     let title = title(v.kind);
     let at = looked.map(|i| all[i].1);
     if let Some(f) = &v.facts {
@@ -2110,7 +2160,7 @@ fn wardrobe(pen: &Pen, c: &Colours, v: &View) {
     let chosen = if v.dark { 0x6a5426 } else { 0xf3dcae };
     let dyes = if v.picked.is_some() { 1.0 } else { 0.28 };
     let dye = v.picked.map(|i| v.wear.dye(i));
-    for (i, (r, pick)) in spots(v.kind, v.care).into_iter().enumerate() {
+    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds).into_iter().enumerate() {
         let on = looked == Some(i);
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         match pick {
@@ -2304,6 +2354,7 @@ fn says(p: Pick, kind: Kind, now: &Now) -> Option<(String, String)> {
         Pick::Hue => of(t("Any other colour", "Màu khác"), ""),
         Pick::Shade => of(t("Lighter or darker", "Đậm nhạt"), ""),
         Pick::Quit => of(t("Quit", "Thoát"), ""),
+        Pick::Fold => of(t("Put it aside", "Thu gọn"), t("Click on the paw to go on choosing", "Bấm vào nút chân mèo để chọn tiếp")),
         Pick::Info if kind != Kind::Care => of(t("Back", "Quay lại"), ""),
         Pick::Info => of(t("About your cat", "Thông tin mèo"), ""),
         Pick::Photos => of(t("Photos", "Ảnh của mèo"), ""),
@@ -2553,6 +2604,34 @@ mod tests {
                 assert!(c.can(spots(c.kind, true)[c.focus.unwrap()].1, &c.with(&now)), "{b}");
             }
         }
+    }
+    /// Until somebody has chosen there is a button to fold it, on every side, in the place of none of the others. Escape does that, too, and never ends the program.
+    #[test]
+    fn the_first_choice_can_be_put_aside() {
+        let (p, g) = (Pantry::default(), Goes::default());
+        let now = now("", &p, &g);
+        let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
+        for kind in [Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Meet(true), Kind::Meet(false)] {
+            (c.open, c.kind, c.stays) = (true, kind, false);
+            let was = c.spots();
+            assert!(was.iter().all(|s| s.1 != Pick::Fold));
+            c.stays = true;
+            let all = c.spots();
+            let n = all.iter().position(|s| s.1 == Pick::Fold).unwrap();
+            assert!(n == was.len() - 1 && all[..n].iter().map(|s| s.1).eq(was[..n].iter().map(|s| s.1)) && all[n + 1].1 == Pick::Close);
+            let (a, b) = (all[n].0, all[n + 1].0);
+            assert!(a.right() <= b.x && a.y == b.y && all[..n].iter().all(|s| s.0.y >= a.bottom() || s.0.right() <= a.x));
+            assert_eq!(c.pick(n, &now), Some(Pick::Fold));
+        }
+        c.kind = Kind::Meet(true);
+        assert_eq!((c.key(VK_ESCAPE, &now), c.kind), (None, Kind::Coats));
+        assert_eq!((c.key(VK_ESCAPE, &now), c.kind), (None, Kind::Breeds));
+        assert_eq!(c.key(VK_ESCAPE, &now), Some(Pick::Fold));
+        c.kind = Kind::Settings;
+        assert_eq!(c.key(VK_ESCAPE, &now), Some(Pick::Fold));
+        // Any other card has none.
+        c.kind = Kind::Fridge;
+        assert!(c.spots().iter().all(|s| s.1 != Pick::Fold));
     }
     /// It goes round by itself until somebody turns it, and then as far as they turn it.
     #[test]

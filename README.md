@@ -81,7 +81,8 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - **Water** is in the fridge, below the food, and never runs out. It is in your hand at once, and so is the **comb**.
 - **Visitor** invites somebody, **go home** calls it to its cushion, and **nap** sends it there to sleep until it has slept enough.
 - **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely. Only a bowl on the bar does not wait for it.
-- Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about three portions too many for the next one, and twenty minutes of running for the one before. A cat that has enough to eat stays just right however much it plays; only hunger makes it skinny.
+- Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about three portions too many for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
+- Behind that is something nobody is told: how fit the life of the last hours has made it (`fit` in `src/body.rs`), from how agile it was and how much it ran and walked. One lazy afternoon does nothing. But fed on kibble alone, with nobody to play with, a cat gets chubby in about a day with Catio open, without a single portion too many, and stays there. Good food or a toy now and then keeps it just right, and brings it back. Calm breeds, lazy characters and old cats get fat sooner, large, bare and lively ones later, and a kitten needs a lot of it to grow. One that had to starve saves what it can, and gets fatter of its next meals. The numbers are in `src/clock.rs` (`FORGETS` to `GROWS`), and `cargo test weeks_with -- --ignored --nocapture` shows what comes of them.
 - The **wardrobe** has 54 things to wear, eighteen for each place: from a beanie, a wizard hat or a frog hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata or a turtle shell on its body.
   They are modelled in Blender (`art/hats.py`, `art/necks.py`, `art/coats.py`).
   The bell is a present, and the others cost from 10 coins for a simple one to 30 for a crown or a spacesuit, once and for all your cats. You start with 30. The card shows the head, the neck and the body: click one for everything there is for it, yours or in the shop.
@@ -121,7 +122,7 @@ It also comes back when Catio cannot reach the park for a minute and a half.
 
 ## Signs
 
-It does not speak. It cries, or a picture stands over its head, but never both in one bubble: a bowl when it is hungry, a jug when it is thirsty, a heart when it likes something. With a green tick the bowl means that it has had enough to eat, and the jug that it is no longer thirsty; crossed out, that it is full and does not take any. As long as it is hungry or thirsty, its cries and that one picture take turns. It has a good many noises: meow and mew, a purr, a growl, a hiss, a sneeze, a hiccup, a yawn. Which food it would like it never says. All of that is to be seen, not to be heard: Catio makes no sound.
+It does not speak. It cries, or a picture stands over its head, but never both in one bubble: a fish when it is hungry, a drop of water when it is thirsty, a heart when it likes something. With a green tick the fish means that it has had enough to eat, and the drop that it is no longer thirsty; crossed out, that it is full and does not take any. As long as it is hungry or thirsty, its cries and that one picture take turns. It has a good many noises: meow and mew, a purr, a growl, a hiss, a sneeze, a hiccup, a yawn. Which food it would like it never says. All of that is to be seen, not to be heard: Catio makes no sound.
 
 ## Toys
 
@@ -218,6 +219,7 @@ It lives like a real cat, only three times as fast (`src/clock.rs`; the numbers 
 - **Asleep**: it turns over now and then, dreams with twitching paws, and shows you its belly if it trusts you. Rested it gets up by itself, stretches, washes, and looks for something to do. A click, a stroke or a toy that it
   likes wakes it at any time, and if it is still sleepy it soon goes back to bed. Hunger and thirst wake it too, once the deepest sleep is over.
 - **Hungry or thirsty**: it asks you, and in between it goes to where the bowl always stands, sniffs, and looks at you.
+- **After a meal**: a few minutes later it runs off the screen on the left to relieve itself, and is back within half a minute. Meanwhile a small bubble in that corner tells you what it is doing. There is nothing for you to clean up.
 - A kitten is hungry sooner and sleeps more, and so does a lazy cat. Its card says when it is sleepy or asleep.
 
 ## A mind of its own
@@ -251,7 +253,7 @@ delete both files, and a new kitten comes to you. Another breed or coat is the s
 
 ## Settings
 
-The gear on the card of the cat, or beside the playroom: another cat, its corner, its temper, the language, and what it may do. Every change shows at once, and the card stays until you close it.
+The gear on the card of the cat, or beside the playroom: another cat, its corner, its temper, the language (Vietnamese unless you choose English), and what it may do. Every change shows at once, and the card stays until you close it.
 The first start also makes Catio start with Windows; the switch for that is here.
 
 Start Catio by hand and the card of the cat opens. Started with Windows or by Smooth, only the cat comes.
@@ -267,7 +269,7 @@ A release is found if it is the latest one of `danhtran172/Catio`, its tag is th
 
 ## The playroom
 
-It never opens by itself, only with *Room* on the card of the cat, which also puts it away again. At the very first start you choose a cat on a card beside the paw. The room grows out of the top edge of the bar, always at the same place, and
+It never opens by itself, only with *Room* on the card of the cat, which also puts it away again. At the very first start you choose a cat on a card in the middle of the screen; until then there is none. The line at the top of the card folds it into the paw, a click there brings it back, and the cross ends Catio. Neither of them chooses a cat: the next start asks again. The room grows out of the top edge of the bar, always at the same place, and
 the cat jumps in. It is as large there as outside. When the room closes it goes at once, and the cat leaps out. By day the sun is in the window, in the evening the lamp
 is lit.
 

@@ -32,8 +32,8 @@ pub struct Config {
     pub care: bool,
     /// Out while Smooth runs, away without it.
     pub follow: bool,
-    /// `None` is the language of Windows.
-    pub lang: Option<Lang>,
+    /// Vietnamese until you choose another, whatever Windows speaks.
+    pub lang: Lang,
     /// The window with the breeds has been shown once.
     pub met: bool,
     /// What it has on, and the colours of all its clothes.
@@ -56,7 +56,7 @@ impl Default for Config {
             hides: true,
             care: true,
             follow: false,
-            lang: None,
+            lang: Lang::Vi,
             met: false,
             wear: BARE,
         }
@@ -104,7 +104,7 @@ impl Config {
                 "hides" => c.hides = v != "no",
                 "care" => c.care = v != "no",
                 "follow" => c.follow = v == "yes",
-                "language" => c.lang = [("en", Lang::En), ("vi", Lang::Vi)].iter().find(|l| l.0 == v).map(|l| l.1),
+                "language" => c.lang = if v == "en" { Lang::En } else { Lang::Vi },
                 "met" => c.met = v == "yes",
                 "colours" => v.split_whitespace().for_each(|w| c.wear.read(w, false)),
                 "wears" => v.split_whitespace().for_each(|w| c.wear.read(w, true)),
@@ -136,7 +136,7 @@ impl Config {
             yes(self.hides),
             yes(self.care),
             yes(self.follow),
-            self.lang.map_or("auto", |l| if l == Lang::Vi { "vi" } else { "en" }),
+            if self.lang == Lang::Vi { "vi" } else { "en" },
             yes(self.met),
             self.wear.write_dyes(),
             self.wear.write()
@@ -232,7 +232,7 @@ mod tests {
             hides: false,
             care: false,
             follow: true,
-            lang: Some(Lang::Vi),
+            lang: Lang::En,
             met: true,
             wear,
         };
@@ -242,6 +242,8 @@ mod tests {
     #[test]
     fn nonsense_is_passed_over() {
         assert_eq!(Config::parse("breed = dragon\n???\nmood=angry"), Config::default());
+        // From before Vietnamese was the default, when it could follow Windows.
+        assert_eq!(Config::parse("language = auto").lang, Lang::Vi);
         // From before there was only one size.
         assert_eq!(Config::parse("size = 32"), Config::default());
         // From before there were coats.

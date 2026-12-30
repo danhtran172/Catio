@@ -5,11 +5,12 @@ use crate::toys::Toy;
 /// What is on the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
-    /// Hungry, whatever for: it never says which food it would like.
-    Bowl,
-    Jug,
+    /// Hungry, whatever for: any fish, for it never says which food it would like.
+    Fish,
+    /// Thirsty: a drop of water.
+    Drop,
     Toy(Toy),
-    /// The bowl, or the jug, crossed out: it does not take any.
+    /// The fish, or the drop, crossed out: it does not take any.
     Full,
     Wet,
     /// And with a tick: it has had enough, and asks for no more.
@@ -66,8 +67,8 @@ pub const WORDS: [Word; 45] = [
     Noise("Hhk! Hhk!", "Khẹc khẹc!"),
     Noise("Aaaah~", "Aaaa~"),
     Picture(Wheel),
-    Picture(Bowl),
-    Picture(Jug),
+    Picture(Fish),
+    Picture(Drop),
     Picture(Heart),
     Picture(Full),
     // It would like to play with one of these.
@@ -127,7 +128,7 @@ mod tests {
         assert_eq!([MEW, MEW_SOFT, MRRP, GRR, MROW, MRR].map(|w| if let Noise(en, _) = WORDS[w] { en } else { "" }), ["Mew!", "Mew~", "Mrrp!", "Grrr...", "Mrow!", "Mrr?"]);
         assert_eq!((WORDS[CRUNCH], WORDS[ANGRY], WORDS[COLD]), (Noise("Nom nom", "Nhoàm nhoàm"), Picture(Anger), Picture(Snow)));
         assert!(CALLS.iter().all(|c| matches!(WORDS[c.0], Noise(..))));
-        assert_eq!([HUNGRY, THIRSTY, NO_MORE, LOADING, COIN].map(|w| WORDS[w]), [Bowl, Jug, Full, Wheel, Coin].map(Picture));
+        assert_eq!([HUNGRY, THIRSTY, NO_MORE, LOADING, COIN].map(|w| WORDS[w]), [Fish, Drop, Full, Wheel, Coin].map(Picture));
         assert_eq!([NO_WATER, FED, QUENCHED].map(|w| WORDS[w]), [Wet, Fed, Quenched].map(Picture));
         assert!([Toy::Yarn, Toy::Feather, Toy::Laser, Toy::Mouse].iter().all(|t| WORDS[TOYS + *t as usize] == Picture(Sign::Toy(*t))));
         assert!(WORDS.iter().all(|w| !matches!(w, Noise("", _) | Noise(_, ""))));

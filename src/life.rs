@@ -2410,7 +2410,10 @@ impl Cat {
     fn fly(&mut self, dt: f32, mut vx: f32, mut vy: f32, w: &World, g: &[Ground], h: &Habits) {
         vy += GRAVITY * w.k * dt;
         let was = self.y;
+        // One that slips off something in the room comes down inside, however close to its end that was.
+        let den = w.room().filter(|_| self.act == Act::Fall && self.flung.is_none() && w.indoors(self.x));
         self.x += vx * dt;
+        self.x = den.map_or(self.x, |d| self.x.clamp(d.x0, d.x1));
         self.y += vy * dt;
         if (self.x < w.left + 12.0 * h.s && vx < 0.0) || (self.x > w.right - 12.0 * h.s && vx > 0.0) {
             if let Some(f) = self.flung.as_mut().filter(|_| vx.abs() > 380.0 * h.s) {

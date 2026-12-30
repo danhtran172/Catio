@@ -317,9 +317,6 @@ pub fn bar_window() -> Option<HWND> {
     let seen = |h: &HWND| unsafe { IsWindowVisible(*h).as_bool() };
     all(SMOOTH).into_iter().filter(seen).last()
 }
-pub fn vietnamese() -> bool {
-    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x2a }
-}
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 pub fn autostart() -> bool {

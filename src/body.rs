@@ -73,11 +73,16 @@ pub struct Body {
     pub fur: f32,
     /// How fat it is, from 0, skin and bones, over 2, just right, to 4.
     pub shape: f32,
+    /// How fit the life of the last hours has made it, from 0 to 1. It goes by how agile it was and how much it moved, and slowly. Nobody is told.
+    pub fit: f32,
+    /// What it has eaten and not digested yet, and what has to come out again, in portions.
+    eaten: f32,
+    bowel: f32,
 }
 impl Default for Body {
     /// Fed, watered and combed.
     fn default() -> Body {
-        Body { full: 0.9, rich: 1.0, wet: 0.9, agile: 0.0, fur: 1.0, shape: 2.0 }
+        Body { full: 0.9, rich: 1.0, wet: 0.9, agile: 0.0, fur: 1.0, shape: 2.0, fit: USUAL, eaten: 0.0, bowel: 0.0 }
     }
 }
 impl Body {
@@ -97,17 +102,27 @@ impl Body {
         let over = (self.full - 1.0).max(0.0) * (1.0 - 0.5f32.powf(dt / SETTLES));
         self.full -= over;
         self.shape += over * worth * self.rich;
-        // It lives on the rest. Rich food is more than it needs, and a lazy cat needs less.
+        // It lives on the rest. Rich food is more than it needs, and one that has been sluggish for long needs less. A fat one needs more.
         let used = (dt * slow * b.pace.0 / EMPTIES).min(self.full);
         self.full -= used;
-        self.shape += used * worth * (self.rich - b.burns).clamp(-0.6, 0.6) * 0.6;
+        let lean = ((self.shape - SLIM) / TRIM).clamp(0.0, 1.0);
+        let spare = (self.rich - b.burns) * 0.6 + SLUGGISH * (USUAL - self.fit) - CARRIED * (self.shape - 2.0).max(0.0);
+        self.shape += used * worth * spare.clamp(-1.0, 1.0) * if spare < 0.0 { lean } else { 1.0 };
+        // An empty stomach saves what it can.
+        let moves = match toil {
+            Toil::Run => RUNS,
+            Toil::Walk => WALKS,
+            _ => 0.0,
+        };
+        let aim = if self.full <= 0.0 { 0.0 } else { SUPPLE * self.agile + moves };
+        self.fit += (aim - self.fit) * (1.0 - 0.5f32.powf(dt / FORGETS));
         let off = match toil {
             Toil::Run => dt / RUNS_OFF,
             Toil::Walk => dt / WALKS_OFF,
             _ => 0.0,
         } * b.burns;
         // Games make it slim, not skinny. Only an empty stomach does that.
-        self.shape -= off * ((self.shape - SLIM) / TRIM).clamp(0.0, 1.0);
+        self.shape -= off * lean;
         // Moving makes hungry and thirsty.
         self.full -= off * 0.25;
         self.wet -= off * 0.35 + dt * slow * b.pace.1 / DRIES;
@@ -116,6 +131,9 @@ impl Body {
             self.shape -= dt * slow / STARVES;
         }
         self.fur -= dt * b.hair / SHAGS;
+        let on = (dt / PASSES).min(self.eaten);
+        self.eaten -= on;
+        self.bowel += on;
         self.bound();
     }
     fn bound(&mut self) {
@@ -124,7 +142,10 @@ impl Body {
         self.agile = self.agile.clamp(0.0, 1.0);
         self.fur = self.fur.clamp(0.0, 1.0);
         self.shape = self.shape.clamp(0.0, 4.0);
+        self.fit = self.fit.clamp(0.0, 1.0);
         self.rich = self.rich.clamp(1.0, 1.5);
+        self.eaten = self.eaten.clamp(0.0, 2.0);
+        self.bowel = self.bowel.clamp(0.0, 1.0);
     }
 
     // What it feels of that, from 0 to 1.
@@ -134,6 +155,14 @@ impl Body {
     }
     pub fn thirst(&self) -> f32 {
         1.0 - self.wet
+    }
+    /// It has to go.
+    pub fn heavy(&self) -> bool {
+        self.bowel >= HEAVY
+    }
+    /// And has gone.
+    pub fn relieve(&mut self) {
+        self.bowel = 0.0;
     }
     pub fn starving(&self) -> bool {
         self.full <= 0.0
@@ -157,6 +186,7 @@ impl Body {
         let more = f.fills() as f32 / 100.0 * part.max(0.0);
         self.rich = (self.rich * self.full + f.rich() * more) / (self.full + more).max(0.01);
         self.full += more;
+        self.eaten += part.max(0.0);
         self.wet += f.wets() as f32 / 100.0 * part;
         self.agile += f.agile() as f32 / 100.0 * part.max(0.0);
         self.bound();
@@ -189,7 +219,7 @@ impl Body {
     }
 
     pub fn write(&self) -> String {
-        format!("full = {:.4}\nrich = {:.3}\nwet = {:.4}\nagile = {:.4}\nfur = {:.4}\nshape = {:.4}\n", self.full, self.rich, self.wet, self.agile, self.fur, self.shape)
+        format!("full = {:.4}\nrich = {:.3}\nwet = {:.4}\nagile = {:.4}\nfur = {:.4}\nshape = {:.4}\nfit = {:.4}\neaten = {:.3}\nbowel = {:.3}\n", self.full, self.rich, self.wet, self.agile, self.fur, self.shape, self.fit, self.eaten, self.bowel)
     }
     /// A line of a file, if it is about this.
     pub fn read(&mut self, k: &str, v: &str) {
@@ -201,6 +231,9 @@ impl Body {
             "agile" => self.agile = v,
             "fur" => self.fur = v,
             "shape" => self.shape = v,
+            "fit" => self.fit = v,
+            "eaten" => self.eaten = v,
+            "bowel" => self.bowel = v,
             _ => {}
         }
         self.bound();
@@ -328,19 +361,62 @@ mod tests {
         pass(&mut b, STARVES, Toil::Rest);
         assert!((0.9..1.1).contains(&b.shape), "{b:?}");
     }
+    /// So many hours of it, fed whenever it is hungry. Of each it runs so many seconds, walks for three minutes, and sleeps more than half.
+    fn lives(b: &mut Body, hours: usize, f: Food, runs: f32, of: Build) {
+        for i in 0..hours * 60 {
+            for (secs, toil) in [(runs / 60.0, Toil::Run), (3.0, Toil::Walk), (57.0 - runs / 60.0, if i % 60 < 36 { Toil::Sleep } else { Toil::Rest })] {
+                b.live(secs, toil, of);
+            }
+            if b.hunger() > HUNGRY {
+                b.eat(f, b.wants(f));
+            }
+        }
+    }
+    /// What one runs in an hour by itself, when nobody plays with it: see `life::days`.
+    const LAZES: f32 = 114.0;
+    fn after(hours: usize, f: Food, runs: f32) -> f32 {
+        let mut b = Body::default();
+        lives(&mut b, hours, f, runs, Build::default());
+        b.shape
+    }
     #[test]
     fn fed_when_hungry_it_stays_as_it_is() {
-        for (f, from, to) in [(Food::Kibble, 1.85, 2.15), (Food::Milk, 1.8, 2.2), (Food::Porridge, 1.85, 2.15), (Food::Salmon, 2.2, 3.6)] {
-            let mut b = Body::default();
-            for _ in 0..12 * 60 {
-                pass(&mut b, MINUTE, Toil::Rest);
-                if b.hunger() > HUNGRY {
-                    b.eat(f, b.wants(f));
-                }
-            }
-            // The best of food makes fat, even in ordinary meals.
-            assert!((from..to).contains(&b.shape), "{f:?} {b:?}");
+        for f in Food::ALL.into_iter().chain(Food::SOFT) {
+            let b = after(12, f, 170.0);
+            assert!((1.7..2.4).contains(&b), "{f:?} {b}");
         }
+    }
+    /// One that is never agile and hardly moves gets fat of the same meals. It takes long, and it does not go on for ever.
+    #[test]
+    fn a_sluggish_life_makes_it_fat_in_the_long_run() {
+        let [soon, day, days, weeks] = [3, 24, 72, 300].map(|h| after(h, Food::Kibble, LAZES));
+        assert!(soon < 2.15 && day > soon + 0.2 && days > 2.5 && weeks < 3.5 && (weeks - days).abs() < 0.4, "{soon} {day} {days} {weeks}");
+        // Whoever plays with it has a slimmer one, and so has whoever cooks something that makes agile.
+        let (plays, fish) = (after(72, Food::Kibble, 200.0), after(72, Food::Tuna, LAZES));
+        assert!(plays < days - 0.4 && fish < days - 0.1, "{days} {plays} {fish}");
+    }
+    /// It is what it was for long that counts, not one good meal. And it can be made good again.
+    #[test]
+    fn it_gets_fit_again_but_not_at_once() {
+        let mut b = Body::default();
+        lives(&mut b, 72, Food::Kibble, LAZES, Build::default());
+        let (fat, unfit) = (b.shape, b.fit);
+        b.agile = 1.0;
+        lives(&mut b, 1, Food::Kibble, LAZES, Build::default());
+        assert!(b.fit < unfit + 0.1 && (b.shape - fat).abs() < 0.1, "{fat} {unfit} {b:?}");
+        lives(&mut b, 24, Food::Tuna, 200.0, Build::default());
+        assert!(b.fit > unfit + 0.2 && b.shape < fat - 0.4 && b.shape > 1.6, "{fat} {unfit} {b:?}");
+    }
+    /// One that starves gets thin at first. But it saves what it can, and then it gets fatter of the same meals.
+    #[test]
+    fn hunger_does_not_make_it_slim_for_long() {
+        let mut b = Body { full: 0.0, ..Body::default() };
+        pass(&mut b, 2.0 * HOUR, Toil::Rest);
+        assert!(b.shape < 1.2 && b.fit < USUAL - 0.05, "{b:?}");
+        let mut saves = Body { shape: 2.0, full: 1.0, agile: 0.0, ..b };
+        let mut other = Body { fit: USUAL, ..saves.clone() };
+        [&mut saves, &mut other].into_iter().for_each(|b| lives(b, 6, Food::Kibble, 120.0, Build::default()));
+        assert!(saves.shape > other.shape + 0.02, "{saves:?} {other:?}");
     }
     #[test]
     fn nothing_leaves_its_bounds() {
@@ -351,7 +427,7 @@ mod tests {
                 b.eat(Food::ALL[i % 6], 1.0);
             }
             b.drink(if i % 11 == 0 { 0.7 } else { 0.0 });
-            assert!((0.0..=2.0).contains(&b.full) && (0.0..=1.0).contains(&b.wet) && (0.0..=4.0).contains(&b.shape) && (0.4..=1.0).contains(&b.nimble()), "{b:?}");
+            assert!((0.0..=2.0).contains(&b.full) && (0.0..=1.0).contains(&b.wet) && (0.0..=4.0).contains(&b.shape) && (0.0..=1.0).contains(&b.fit) && (0.4..=1.0).contains(&b.nimble()), "{b:?}");
         }
     }
     #[test]
@@ -364,6 +440,10 @@ mod tests {
         assert_eq!(a.write(), b.write());
         b.read("full", "NaN");
         b.read("shape", "900");
+        // One from before anybody counted how fit it is begins in the middle.
+        let mut old = Body::default();
+        old.read("shape", "3.1");
+        assert!(old.fit == USUAL && old.shape == 3.1 && !old.heavy());
         assert!(b.full == a.write().lines().next().unwrap()[7..].parse().unwrap() && b.shape == 4.0);
     }
 }

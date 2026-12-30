@@ -1570,7 +1570,7 @@ pub fn bubble(pen: &Pen, at: P, word: Word, vi: bool, grown: f32, t: f32) {
         // How wide what is in it is, and how much room it needs above and below.
         let (across, up, r) = match word {
             Word::Noise(en, vn) => (if vi { vn } else { en }.chars().map(wide).sum(), -16.0, 8.0),
-            Word::Picture(Sign::Toy(_) | Sign::Bowl | Sign::Jug | Sign::Full | Sign::Wet | Sign::Fed | Sign::Quenched) => (20.0, -18.0, 10.4),
+            Word::Picture(Sign::Toy(_) | Sign::Fish | Sign::Full | Sign::Wet | Sign::Fed | Sign::Quenched) => (20.0, -18.0, 10.4),
             Word::Picture(_) => (15.0, -18.0, 10.4),
         };
         let half: f32 = across / 2.0;
@@ -1589,18 +1589,39 @@ pub fn bubble(pen: &Pen, at: P, word: Word, vi: bool, grown: f32, t: f32) {
         }
     });
 }
+/// Water.
+fn drop(pen: &Pen, x: f32, y: f32) {
+    for (less, c) in [(0.0, 0x2b86c5), (1.2, 0x55b4ee)] {
+        pen.fill(&hull(&[(x, y + 2.4, 5.4 - less), (x, y - 7.4 + less * 1.6, 0.5)], 48), ink(c));
+    }
+    pen.line(&crate::pen::smooth(&[(x - 2.6, y + 2.2), (x - 2.0, y + 4.2), (x - 0.2, y + 5.2)], 6), 1.3, ink(0xffffff));
+}
+/// Something to eat. It swims to the left.
+fn fish(pen: &Pen, x: f32, y: f32) {
+    let edge = ink(0xc65a1e);
+    let tail = [(x + 3.4, y), (x + 9.2, y - 5.0), (x + 7.8, y), (x + 9.2, y + 5.0)];
+    let fin = [(x - 3.2, y - 3.6), (x + 0.6, y - 6.8), (x + 2.6, y - 3.0)];
+    for p in [&tail[..], &fin[..]] {
+        pen.fill(p, edge);
+        pen.edge(p, 1.0, edge);
+    }
+    pen.oval(x - 1.6, y, 7.6, 5.0, edge);
+    pen.oval(x - 1.6, y, 6.6, 4.0, ink(0xf6913f));
+    pen.line(&crate::pen::smooth(&[(x - 3.0, y - 3.0), (x - 1.8, y), (x - 3.0, y + 3.0)], 6), 1.1, edge);
+    pen.oval(x - 5.6, y - 1.0, 1.1, 1.1, ink(0x1c1b20));
+}
 /// About 15 units large, around `x`, `y`.
 fn draw_sign(pen: &Pen, s: Sign, x: f32, y: f32, t: f32) {
-    use crate::goods::{self, Good};
     let dark = 0x1c1b20;
     let ring = |r: f32, from: f32, to: f32| -> Vec<P> { (0..=16).map(|i| (from + (to - from) * i as f32 / 16.0).to_radians()).map(|a| (x + a.cos() * r, y + a.sin() * r)).collect() };
     let mark = |s: &str, c: u32| pen.text(s, crate::pen::bx(x - 10.0, y - 11.0, 20.0, 20.0), "Segoe Print", 13.0, 700, crate::pen::Align::Center, ink(c));
     match s {
-        Sign::Bowl | Sign::Jug | Sign::Full | Sign::Wet | Sign::Fed | Sign::Quenched => {
-            if matches!(s, Sign::Bowl | Sign::Full | Sign::Fed) {
-                goods::paint(pen, Good::Dry, x, y + 4.6, 0.52, 1.0);
+        Sign::Fish | Sign::Drop | Sign::Full | Sign::Wet | Sign::Fed | Sign::Quenched => {
+            if matches!(s, Sign::Fish | Sign::Full | Sign::Fed) {
+                // The tick lies over its tail.
+                fish(pen, if s == Sign::Fed { x - 2.4 } else { x }, y);
             } else {
-                goods::paint(pen, Good::Jug, x, y + 6.0, 0.46, 1.0);
+                drop(pen, x, y);
             }
             let over = |p: &[P], c: u32| {
                 pen.line(p, 4.4, ink(0xffffff));

@@ -154,7 +154,7 @@ const CHEST: Box2 = bx(-68.0 - LEFT, TOP - 62.0, 62.0, 56.0);
 const CLOSET: Box2 = bx(-172.0 - LEFT, TOP - 126.0, 80.0, 112.0);
 
 pub fn vi(c: &Config) -> bool {
-    c.lang.map_or_else(sys::vietnamese, |l| l == Lang::Vi)
+    c.lang == Lang::Vi
 }
 
 /// Where it stands, in pixels of the desktop.
