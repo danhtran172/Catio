@@ -279,6 +279,8 @@ struct Hand {
 const BLINK: (f32, f32) = (0.11, 0.24);
 /// The tip of its nose, seen from the middle of its head.
 const NOSE: f32 = 5.0;
+/// So long into each of three times the hind foot of a rabbit hits the ground: see `Act::Tap` in `hare`.
+const THUMP: f32 = 0.39;
 /// Held gently for so long, it purrs.
 const SNUG: f32 = 3.0;
 /// After so many seconds you should get up.
@@ -311,6 +313,8 @@ pub struct Cat {
     itch: f32,
     alone: f32,
     stride: f32,
+    /// It has the legs of a rabbit: see `hare`.
+    pub hare: bool,
     /// From 0, when it sets off, to 1 at full speed.
     push: f32,
     /// Down in front of the bar, and on its way up from there.
@@ -452,6 +456,7 @@ impl Cat {
             itch: 40.0,
             alone: 22.0,
             stride: 0.0,
+            hare: false,
             push: 0.0,
             low: false,
             rise: false,
@@ -587,6 +592,8 @@ impl Cat {
             };
         }
         match self.act {
+            _ if self.hare && Gait::ALL.iter().any(|g| g.act() == self.act) => 60.0,
+            Act::Tap if self.hare => 48.0,
             // Slow steps move it by less than a dot at a time.
             Act::Walk | Act::Sneak => 36.0,
             Act::Trot | Act::Climb => 45.0,
@@ -687,10 +694,18 @@ impl Cat {
     fn under(&self) -> Act {
         self.basks.map_or(self.act, |b| b.0)
     }
+    /// What that looks like on the legs that it has.
+    fn does(&self, a: Act, t: f32) -> Pose {
+        if self.hare { crate::hare::pose(a, t, self.stride) } else { pose(a, t, self.stride) }
+    }
+    /// How far it gets in one stride when it runs for the door.
+    fn bound(&self) -> f32 {
+        if self.hare { crate::hare::speed(Gait::Run).1 } else { 82.0 }
+    }
     /// The pose of what it does now, before it flows into it.
     fn stance(&self) -> Pose {
-        let Some((a, since)) = self.basks else { return pose(self.act, self.t, self.stride) };
-        let p = pose(a, since + self.t, self.stride);
+        let Some((a, since)) = self.basks else { return self.does(self.act, self.t) };
+        let p = self.does(a, since + self.t);
         let (sway, still) = ((self.t * 2.4).sin(), matches!(a, Act::Sleep | Act::Dream | Act::Upside));
         let rolled = p.roll.abs() > 0.5;
         // Up against the hand with its head, unless that is asleep or upside down.
@@ -1051,6 +1066,7 @@ impl Cat {
             Act::Cough => (words::HACK, -0.1),
             Act::Ascend => (words::AAAH, -0.8),
             Act::Load => (words::LOADING, -0.4),
+            Act::Tap if self.hare => (words::THUMP, -0.3),
             _ => return,
         };
         self.says = Some(word);
@@ -2668,7 +2684,7 @@ impl Cat {
             self.trip = None;
             self.x += way * speed * dt;
             self.faces = way;
-            self.stride += speed * dt / (82.0 * h.s * self.shape.small());
+            self.stride += speed * dt / (self.bound() * h.s * self.shape.small());
             self.act(Act::Run, 1.0);
             return;
         }
@@ -2790,6 +2806,8 @@ impl Cat {
         } else if self.act == Act::Flip && (0.0..dt).contains(&(self.t % 2.1 - 0.84)) && !self.inside(w) {
             // Back on its paws.
             self.events.push(Event::Touch(self.x, self.y, 0.6));
+        } else if self.act == Act::Tap && self.hare && self.t % 2.4 < 1.65 && (0.0..dt).contains(&(self.t % 2.4 % 0.55 - THUMP)) && !self.inside(w) {
+            self.events.push(Event::Touch(self.x, self.y, 0.4));
         }
     }
     /// The wrong way, or far too quickly: its fur stands on end.
@@ -2897,13 +2915,21 @@ impl Cat {
             leap = Some((border + way * inside, next.y, climb > 12.0 || (next.y - self.y) > 12.0 * w.k));
         }
         let left = to - self.x;
-        let (speed, stride) = t.gait.speed();
+        let (speed, stride) = if self.hare { crate::hare::speed(t.gait) } else { t.gait.speed() };
+        let hops = self.hare && !Gait::ALL.iter().any(|g| g.act() == self.act);
+        if hops {
+            // From where it sits.
+            self.stride = 0.0;
+        }
+        // One that hops comes down where it wants to be, and not in the middle of a hop.
+        let fit = if self.hare { crate::hare::fit(self.stride, left.abs() / (stride * h.s * self.shape.small())) } else { 1.0 };
+        let speed = speed * if self.hare { crate::hare::beat(t.gait, self.stride) * fit.min(1.0) } else { 1.0 };
         // It sets off gently, turns before it goes, and slows down where it means to stay.
         self.push = (self.push + dt * 5.0).min(1.0);
         let ahead = (to - self.x).signum() * self.face;
         // Unless it means to skid.
         let skids = if let Some(Step::Do(Act::Skid, secs)) = self.plan.front() { Some(*secs) } else { None };
-        let brake = if leap.is_none() && skids.is_none() { ((to - self.x).abs() / (26.0 * h.s)).clamp(0.4, 1.0) } else { 1.0 };
+        let brake = if leap.is_none() && skids.is_none() && !self.hare { ((to - self.x).abs() / (26.0 * h.s)).clamp(0.4, 1.0) } else { 1.0 };
         // Nobody wants to wait for a cat that is leaving.
         let speed = speed * if self.leaving { 1.8 } else { 1.0 };
         // So does one that carries a belly.
@@ -2915,7 +2941,7 @@ impl Cat {
             self.x += d;
             self.faces = d.signum();
             // Short legs take more steps.
-            self.stride += d.abs() / (stride * h.s * self.shape.small());
+            self.stride += d.abs() / (stride * fit * h.s * self.shape.small());
             self.act(t.gait.act(), 1.0);
         } else if let Some((lx, ..)) = leap.filter(|l| self.y - l.1 > self.leap(w)) {
             // Paw over paw.
@@ -4135,6 +4161,10 @@ impl Cat {
                 self.puff = 0.16;
                 self.mote(Bit::Dust, (-24.0 * self.faces, -2.0), (-20.0 * self.faces, -6.0), 4.5, 0.4, h);
             }
+            Act::Tap if self.hare && self.t % 2.4 < 1.65 && (THUMP..THUMP + 0.1).contains(&(self.t % 2.4 % 0.55)) => {
+                self.puff = 0.04;
+                self.mote(Bit::Dust, (-6.0 * self.faces + wide * 12.0, -2.0), (wide * 34.0, -6.0), 5.0, 0.4, h);
+            }
             _ if self.temper.pants() && self.awake() && self.body == Body::Rest => {
                 self.puff = 0.9;
                 self.mote(Bit::Drop, (head + wide.signum() * 17.0, self.shape.head_y - 14.0), (wide.signum() * 16.0, -12.0), 5.5, 0.6, h);
@@ -4770,6 +4800,67 @@ mod tests {
         c.go(60.0, true, Act::Sit, 100.0);
         run(&mut c, &w, &H, &FAR, 14.0, |_| {});
         assert!((c.x - 60.0).abs() < 8.0 && c.y == w.floor, "{} {}", c.x, c.y);
+    }
+    /// With the legs of a rabbit: it gets just as far, and it never stops in the middle of a hop.
+    #[test]
+    fn one_that_hops_comes_down_where_it_wants_to_be() {
+        let w = sample();
+        for gait in Gait::ALL {
+            for (i, far) in [23.0f32, 61.0, -88.0, 140.0, -170.0].into_iter().enumerate() {
+                let mut c = Cat::new(&w, &H, 3 + i as u64);
+                (c.hare, c.x, c.y) = (true, 520.0, 1032.0);
+                c.go(520.0 + far, false, Act::Sit, 100.0);
+                c.trip.as_mut().unwrap().gait = gait;
+                let (mut last, mut hops) = (0.0, 0.0f32);
+                run(&mut c, &w, &H, &FAR, 9.0, |c| {
+                    if c.act == gait.act() {
+                        (last, hops) = (c.stride, hops.max(c.stride));
+                    }
+                });
+                // As near as what it gets on in one moment.
+                assert!((c.x - 520.0 - far).abs() < 6.0 && c.act == Act::Sit, "{gait:?} {far}: {} {:?}", c.x, c.act);
+                assert!(hops > 0.5 && (last - last.round()).abs() < 0.09, "{gait:?} {far}: stopped at {last}");
+            }
+        }
+        // And from one island to the next.
+        let mut c = Cat::new(&w, &H, 3);
+        c.hare = true;
+        c.go(60.0, true, Act::Sit, 100.0);
+        run(&mut c, &w, &H, &FAR, 14.0, |_| {});
+        assert!((c.x - 60.0).abs() < 8.0 && c.y == w.floor, "{} {}", c.x, c.y);
+    }
+    /// Three times in a row, and each of them can be felt where it sits. A cat only taps.
+    #[test]
+    fn a_rabbit_thumps() {
+        let w = sample();
+        for hare in [true, false] {
+            let mut c = Cat::new(&w, &H, 3);
+            c.hare = hare;
+            c.act(Act::Tap, 2.3);
+            c.events.clear();
+            run(&mut c, &w, &H, &FAR, 2.2, |_| {});
+            assert_eq!(c.events.iter().filter(|e| matches!(e, Event::Touch(..))).count(), if hare { 3 } else { 0 });
+        }
+    }
+    /// It has a life of its own like all the others, and it is never in the air for no reason.
+    #[test]
+    fn a_rabbit_gets_through_the_day() {
+        let w = sample();
+        for seed in 1..7 {
+            let mut c = Cat::new(&w, &H, seed * 7919);
+            c.hare = true;
+            let mut on = 0;
+            run(&mut c, &w, &H, &FAR, 240.0, |c| {
+                let g = w.grounds();
+                let here = g[under(&g, c.x)];
+                if c.body == Body::Rest && !c.low {
+                    on += (here.island && (c.y - here.y).abs() < 1.5) as u32;
+                    assert!((c.y - here.y).abs() < 14.0, "seed {seed}: in the air at {} {}", c.x, c.y);
+                }
+                assert!(c.picture().all().iter().all(|v| v.is_finite()), "seed {seed}: {:?}", c.act);
+            });
+            assert!(on > 60, "seed {seed}: {on}");
+        }
     }
     #[test]
     fn an_island_that_leaves_drops_it() {

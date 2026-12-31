@@ -190,7 +190,7 @@ pub fn kilos(breed: &str, shape: f32, months: f64) -> f32 {
         "british" | "bengal" => 1.15,
         "siamese" | "sphynx" | "abyssinian" | "curl" => 0.9,
         "bobtail" => 0.85,
-        "munchkin" | "devon" => 0.78,
+        "munchkin" | "devon" | "rabbit" => 0.78,
         _ => 1.0,
     };
     // A pound at first, about half of it at four months, and all of it when it is as large as it gets.

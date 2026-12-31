@@ -4,7 +4,7 @@ mod line;
 mod play;
 pub mod wire;
 
-use crate::breed::{of, BREEDS};
+use crate::breed::{of, Who, BREEDS};
 use crate::cat::{self, Look};
 use crate::decor::{fit, Sample, Slot};
 use crate::diary::tall;
@@ -15,13 +15,14 @@ use crate::layer::Layer;
 use crate::life::Dice;
 use crate::paw;
 use crate::pen::{bx, hull, ink, Align, Box2, Ink, Pen, Studio};
-use crate::pose::{pose, round, Act, Pose};
+use crate::pose::{round, Act, Pose};
+use crate::skits::Gait;
 use crate::room::{Colours, DARK, FONT, ICONS, LIGHT, YARN};
 use crate::sheet;
 use crate::solid::Picture;
 use crate::sys;
 use crate::toys::{self, Play, Toy};
-use crate::words::WORDS;
+use crate::words::said;
 use crate::world::{sample, World};
 pub use line::{Mine, Pass};
 use line::{Line, News, Trouble, PLACES};
@@ -94,17 +95,19 @@ fn pace(b: &Being, puff: f32) -> f32 {
     }
 }
 /// What it does, on the legs that it has.
-fn form(b: &Being, young: f32) -> Pose {
-    let p = Pose::default().aged(young);
-    pose(b.act, b.t, b.stride / p.small() / tall(young)).aged(young)
+fn form(b: &Being, who: Who, young: f32) -> Pose {
+    let (p, fur) = (Pose::default().aged(young), of(who));
+    // Everybody there counts the strides of a cat.
+    let long = Gait::ALL.into_iter().find(|g| g.act() == b.act).map_or(1.0, |g| g.speed().1 / fur.speed(g).1);
+    fur.pose(b.act, b.t, b.stride * long / p.small() / tall(young)).aged(young)
 }
 impl Body {
-    fn new(b: &Being, young: f32) -> Body {
-        Body { shape: form(b, young), face: b.way, drawn: None, age: 0.0, last: RefCell::default(), stale: Cell::new(true) }
+    fn new(b: &Being, who: Who, young: f32) -> Body {
+        Body { shape: form(b, who, young), face: b.way, drawn: None, age: 0.0, last: RefCell::default(), stale: Cell::new(true) }
     }
-    fn step(&mut self, b: &Being, young: f32, dt: f32, id: u64, now: f64) {
+    fn step(&mut self, b: &Being, who: Who, young: f32, dt: f32, id: u64, now: f64) {
         let k = |speed: f32| 1.0 - (-dt * speed).exp();
-        let to = form(b, young);
+        let to = form(b, who, young);
         self.shape.spin = to.spin - round(self.shape.spin, to.spin);
         self.shape.roll = to.roll - round(self.shape.roll, to.roll);
         self.shape.flip = to.flip - round(self.shape.flip, to.flip);
@@ -170,7 +173,7 @@ impl Stage {
         self.gone.retain(|g| play::off(g.x, g.up, g.t).is_some());
         self.all.extend(self.gone.iter().filter_map(|g| Some((g.cat.clone(), play::off(g.x, g.up, g.t)?))));
         for (c, b) in &self.all {
-            self.bodies.entry(c.id).or_insert_with(|| Body::new(b, c.young)).step(b, c.young, dt, c.id, now);
+            self.bodies.entry(c.id).or_insert_with(|| Body::new(b, c.who, c.young)).step(b, c.who, c.young, dt, c.id, now);
         }
         let all = &self.all;
         self.bodies.retain(|id, _| all.iter().any(|a| a.0.id == *id));
@@ -644,7 +647,7 @@ fn cats(pen: &Pen, s: &Stage, v: &View) {
         .iter()
         .map(|(cat, b)| {
             let body = s.bodies.get(&cat.id);
-            let (shape, face, t) = body.and_then(|b| b.drawn).unwrap_or_else(|| (form(b, cat.young), b.way, t));
+            let (shape, face, t) = body.and_then(|b| b.drawn).unwrap_or_else(|| (form(b, cat.who, cat.young), b.way, t));
             let up = if b.place == Place::Carton && !b.walks { 0.0 } else { 0.7 };
             let look = Look {
                 breed: of(cat.who),
@@ -716,7 +719,7 @@ fn cats(pen: &Pen, s: &Stage, v: &View) {
             }
             if let Some((w, age)) = b.say.filter(|s| s.1 < 1.7) {
                 let grown = (age * 9.0).min(1.0).min((1.7 - age) * 9.0);
-                pen.at(hx + 4.0, hy - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), WORDS[w], v.vi, grown, t));
+                pen.at(hx + 4.0, cat::above(look).1 - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), said(w, look.breed.hare()), v.vi, grown, t));
             }
         });
     }

@@ -221,6 +221,9 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
     let slim = 1.0 - 0.22 * (p.arch / 16.0).clamp(0.0, 1.0);
     let head = place(p.head_x, head_y, p.head_z * b.body * (l.face * 2.0).clamp(-1.0, 1.0));
     let size = [14.2 * (0.6 + b.cheeks * 0.4), 14.4 + 0.8 * p.jowl, 16.4 * b.cheeks * (1.0 + 0.07 * p.jowl + 0.05 * p.young)];
+    // That of a rabbit is an egg: longer, and not so high.
+    let hare = b.hare();
+    let size = if hare { [size[0] * 1.06, size[1] * 0.94, size[2]] } else { size };
     // The large head of a kitten that lies on its back or its side is on the ground, and not in it.
     let up = seen(V(0.0, 1.0, 0.0));
     let deep = if p.young > 0.0 && !l.behind && p.scruff <= 0.5 { (size[1] - 0.6 - head.dot(up)).max(0.0) } else { 0.0 };
@@ -339,6 +342,31 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
         let at = |x: f32, y: f32, z: f32| head + skull.at(x, y, z * s);
         let w = size[2];
         match b.ears {
+            // Two leaves, one on top of the other, so that they can bend. `lean` turns them back until they lie on the neck, or forward, down past the face.
+            Ears::Long => {
+                let (long, wide) = (39.0 * (1.0 - 0.38 * p.young), 5.6 * (1.0 - 0.06 * p.young));
+                let way = |a: f32| {
+                    let out = 0.13 + 0.16 * lean.abs().min(1.0);
+                    skull.at(-a.sin() * out.cos(), a.cos() * out.cos(), out.sin() * s)
+                };
+                let (low, high) = (way(0.16 + lean * 1.12), way(0.24 + lean * 1.42));
+                let root = at(-2.5, 8.5, w * 0.34);
+                // On the ground they lie on it.
+                let lies = |q: V, r: f32| if l.behind || p.scruff > 0.5 { q } else { q + up * (r - q.dot(up)).max(0.0) };
+                let bend = lies(root + low * (long * 0.52), 3.0);
+                let tip = lies(bend + high * (long * 0.48), 2.0);
+                bones.push(Bone::new(0, EAR, root, 4.4, root + (bend - root) * 0.4, 3.9, 4.0).sleek());
+                for (from, to, h) in [(root - (bend - root) * 0.10, bend + (tip - bend) * 0.42, (0.0, 0.62)), (bend - (bend - root) * 0.46, tip, (0.28, 1.0))] {
+                    let along = (to - from).unit();
+                    // Laid back, the hollow looks up and out.
+                    let front = skull.at(0.92, 0.10, 0.36 * s) + skull.at(0.0, 1.0, 0.5 * s) * lean.clamp(0.0, 1.0);
+                    let front = (front - along * front.dot(along)).unit();
+                    let across = V(along.1 * front.2 - along.2 * front.1, along.2 * front.0 - along.0 * front.2, along.0 * front.1 - along.1 * front.0);
+                    bones.push(Bone::egg(EAR, (from + to) * 0.5, Egg { axes: [along, across, front], radii: [(to - from).len() * 0.5, wide, 2.3] }, 3.0).sleek().span(h.0, h.1));
+                }
+            }
+            // There is room for these below a hood.
+            Ears::Folded if dress::hooded(&l.wear) => {}
             // Bent over in the middle, its tip on the forehead.
             Ears::Folded => {
                 bones.push(Bone::new(0, EAR, at(-2.0, 9.0, w * 0.60), 5.6, at(1.5, 13.6, w * 0.70), 4.0, 2.5));
@@ -403,9 +431,13 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
             let hide = |v: f32, home: f32| home + (v - home) * k;
             let foot = (hide(foot.0, from.0), hide(foot.1, from.1), hide(foot.2, from.2));
             let knee = place(from.0, from.1, from.2 * s);
-            let ankle = place(foot.0, foot.1, foot.2 * s);
             let droop = if y > -14.0 { (-y * 0.34).min(2.4) } else { 0.0 } * k;
-            let toe = place(foot.0 + if part == FRONT { 2.8 } else { 3.6 } * k, foot.1 + 0.2 * k + droop, foot.2 * s);
+            // The hind feet of a rabbit are long, and flat on the ground. Behind it, in the air, they hang from the heel.
+            let sole = if hare && part == BACK { 8.0 * small * k } else { 0.0 };
+            let (hs, hc) = ((-y / 9.0).clamp(0.0, 1.0) * (0.5 + (from.0 - foot.0) * 0.06).clamp(-0.1, 1.2)).sin_cos();
+            let (foot, tread) = ((foot.0 - sole * 0.5 * hc, foot.1 - sole * hs, foot.2), (sole * hc, sole * hs));
+            let ankle = place(foot.0, foot.1, foot.2 * s);
+            let toe = place(foot.0 + tread.0 + if part == FRONT { 2.8 } else { 3.6 } * k, foot.1 + tread.1 + 0.2 * k + droop, foot.2 * s);
             let limb = 1 + i as u8 * 2 + (part == BACK) as u8;
             // Elbows and heels point backwards, on a leg that has room for them.
             let long = hyp(foot.0 - from.0, foot.1 - from.1);
@@ -415,6 +447,11 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
             let back = (back + tucked) * step(8.0, 18.0, long) * k;
             let mid = |a: f32, b: f32| a + (b - a) * bent;
             let joint = place(mid(from.0, foot.0) - back, mid(from.1, foot.1), mid(from.2, foot.2) * s);
+            if hare && part == BACK && k > 0.02 {
+                // Most of what one sees of it from the side is thigh.
+                let (hip, end) = (place(from.0 + 2.5, from.1 + 1.0, from.2 * s * 0.92), place(from.0 + 2.5 + (foot.0 - from.0) * 0.25, from.1 + (foot.1 - from.1) * 0.35, from.2 * s));
+                bones.push(Bone::new(limb, part, hip, 11.5 * small * b.body * (0.6 + 0.4 * k), end, 9.0 * small * (0.6 + 0.4 * k), 3.0).span(0.0, 0.2));
+            }
             bones.push(Bone::new(limb, part, knee, ra * b.body * (0.5 + 0.5 * k), joint, thick * girth, 1.0).span(0.0, bent));
             bones.push(Bone::new(limb, part, joint, thick * girth, ankle, r * 0.86, 1.6).span(bent, 1.0));
             bones.push(Bone::new(limb, if part == FRONT { PAW } else { FOOT }, ankle, r * 0.95, toe, r * 0.96, 2.0));
@@ -436,7 +473,7 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
                 for (z, more) in [(-2.9, 0.0), (0.0, 0.9), (2.9, 0.0)] {
                     let (ahead, below) = (if part == FRONT { 5.2 } else { 6.0 } + more, 1.5);
                     let (dx, dy) = (ahead + (2.4 - ahead) * held, below + (-2.5 - more - below) * held);
-                    let at = place(foot.0 + dx * girth, foot.1 + dy * girth + droop * 1.4, foot.2 * s + z * girth);
+                    let at = place(foot.0 + tread.0 + dx * girth, foot.1 + tread.1 + dy * girth + droop * 1.4, foot.2 * s + z * girth);
                     let lies = middle + (sole[0] * 1.5 + sole[1] * (z * 1.12) + sole[2] * (2.7 + more * 1.5)) * girth;
                     let at = middle + (at + (lies - at) * loose - middle) * grown;
                     let r = 2.45 * girth * (0.5 + 0.5 * grown);
@@ -872,6 +909,20 @@ impl Skin for Body<'_> {
                 };
                 blend(blend(base, light, pale), mark, wave * 0.30)
             }
+            Coat::Dutch => {
+                let dyed = match part {
+                    // From the ears down over the eyes and the cheeks, with a blaze between them that gets wider towards the nose.
+                    HEAD => {
+                        let blaze = 0.13 + (0.35 - face.1).max(0.0) * 0.34 * step(0.1, 0.8, face.0);
+                        step(blaze - 0.04, blaze + 0.04, face.2.abs()) * step(-0.66, -0.54, face.1)
+                    }
+                    EAR | TAIL => 1.0,
+                    TRUNK => 1.0 - step(9.0, 10.6, x + (noise(p * 0.2) - 0.5) * 2.0),
+                    BACK => 1.0 - step(0.72, 0.78, h),
+                    _ => 0.0,
+                };
+                blend(base, mark, dyed)
+            }
             Coat::Bare => {
                 let fold = match part {
                     HEAD => step(0.35, 0.5, face.1) * step(0.0, 0.3, face.0) * bands(face.1 * 5.0 + face.2 * face.2, 0.16),
@@ -882,7 +933,15 @@ impl Skin for Body<'_> {
                 blend(base, mark, fold * 0.7)
             }
         };
-        let c = if part == EAR && b.ears != Ears::Folded {
+        let c = if part == EAR && b.hare() {
+            // Pink inside, with a rim of fur.
+            let end = if bone.span.1 == 1.0 { 1.0 } else { 0.0 };
+            let inner = bone.leaf(p).map_or(0.0, |q| step(0.0, 0.35, q.2) * (1.0 - step(0.40, 0.72, q.1.abs())) * (1.0 - step(0.5, 0.85, q.0 * end)));
+            blend(c, rgb(b.ear), inner)
+        } else if part == TAIL && b.hare() {
+            // The scut is white, whatever the rest is; only a black one and one with points have none like that.
+            if b.dark() || b.coat == Coat::Points { c } else { blend(c, [0.98, 0.97, 0.95], 0.85) }
+        } else if part == EAR && b.ears != Ears::Folded {
             // The hollow is bare skin, darker down at its root.
             let inner = bone.hollow(p).map_or(0.0, |d| 1.0 - step(0.45, 0.95, d)) * (1.0 - step(0.80, 0.92, h));
             blend(c, rgb(b.ear).map(|v| v * (0.80 + 0.26 * step(0.1, 0.7, h))), inner)
@@ -940,7 +999,7 @@ impl Skin for Body<'_> {
         let iris = blend(rgb(if q.2 < 0.0 { b.odd.unwrap_or(b.eye) } else { b.eye }), BABY, step(0.55, 0.9, o.young) * 0.9);
         let line = if dark {
             blend(iris, [0.92, 0.88, 0.78], 0.45)
-        } else if b.coat == Coat::Points {
+        } else if matches!(b.coat, Coat::Points | Coat::Dutch) {
             [0.93, 0.87, 0.78]
         } else {
             [0.2, 0.13, 0.12]
@@ -1182,6 +1241,15 @@ pub fn crown(l: &Look) -> P {
     let (s, c) = way.sin_cos();
     let p = seen(V(form.head_x * c, form.air - form.head_y, form.head_x * s));
     (p.0, -p.1 - 28.0)
+}
+
+/// So much higher the ears of a rabbit reach than those of a cat.
+pub const EARS: f32 = 24.0;
+/// The same, but above its ears too, if they are long: for what has to be read.
+pub fn above(l: &Look) -> P {
+    let up = |ear: f32| (1.0 - 0.85 * ear.abs()).clamp(0.0, 1.0);
+    let (x, y) = crown(l);
+    (x, y - if l.breed.hare() { EARS * up(l.pose.ear_l).max(up(l.pose.ear_r)) } else { 0.0 })
 }
 
 /// Where it holds something in its mouth.
@@ -1696,15 +1764,15 @@ mod tests {
     use super::*;
     use crate::breed::{everyone, find, of, Who};
     use crate::dress::BARE;
-    use crate::pose::{pose, Act};
+    use crate::pose::Act;
 
     fn look(who: Who, act: Act, t: f32) -> Look<'static> {
-        Look { breed: of(who), pose: pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false }
+        Look { breed: of(who), pose: of(who).pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false }
     }
-    /// One thing in each place, and all of them in turn: eighteen of these have everything on once.
+    /// One thing in each place, and all of them in turn: twenty of these have everything on once.
     fn dressed(i: usize) -> crate::dress::Outfit {
         let mut o = BARE;
-        (0..3).for_each(|slot| o.wear(slot, crate::dress::of(slot).nth(i * [1, 5, 7][slot] % 18)));
+        (0..3).for_each(|slot| o.wear(slot, crate::dress::of(slot).nth(i * [1, 5, 7][slot] % crate::dress::of(slot).count())));
         o
     }
     /// How many dots there are, and how many of them are not joined to the most of it.
@@ -1819,7 +1887,7 @@ mod tests {
                 for i in 0..240 {
                     let t = i as f32 / 60.0;
                     let before = l.pose.roll;
-                    l.pose = l.pose.toward(&pose(to, t, t), 1.0 - (-to.haste() / 60.0).exp());
+                    l.pose = l.pose.toward(&l.breed.pose(to, t, t), 1.0 - (-to.haste() / 60.0).exp());
                     // Only as fast as the cat turns over.
                     let turned = 0.1 + 2.5 * (l.pose.roll - before).abs();
                     let body = build(&l, 1.0);

@@ -50,6 +50,10 @@ pub enum Piece {
     Flowers,
     Headphones,
     Nonla,
+    Peaked,
+    Deep,
+    Disc,
+    Fringe,
     // From `art/necks.py`.
     Links,
     Medal,
@@ -83,7 +87,7 @@ pub enum Piece {
     Shell,
     Patch,
 }
-const PIECES: usize = 53;
+const PIECES: usize = 57;
 
 /// Where a point lies between others: the first of them, and how far it is on the way to the next one, along each side; and how far outside of the block.
 struct Cell {
@@ -128,7 +132,7 @@ impl Block {
         let files: [(&[u8], &[u8]); PIECES] = files![
             "beanie", "straw", "bow", "bell", "tie", "knot", "end", "clasp",
             "crown", "wizard", "santa", "party", "chef", "cowboy", "cap", "beret", "tophat", "viking",
-            "frog", "pirate", "flowers", "headphones", "nonla", "links", "medal", "pearls", "pearl", "lei",
+            "frog", "pirate", "flowers", "headphones", "nonla", "peaked", "deep", "disc", "fringe", "links", "medal", "pearls", "pearl", "lei",
             "bandana", "necktie", "ruff", "bib", "locket", "fishtag", "spikes", "camera", "moon", "leaves",
             "boa", "charm", "hood", "cords", "placket", "collar", "obi", "tulle", "beewing", "wing",
             "plate", "backpack", "lifepack", "shell", "patch"
@@ -261,7 +265,7 @@ mod tests {
     const ALL: [Piece; PIECES] = [
         Piece::Beanie, Piece::Straw, Piece::Bow, Piece::Bell, Piece::Tie, Piece::Knot, Piece::End, Piece::Clasp,
         Piece::Crown, Piece::Wizard, Piece::Santa, Piece::Party, Piece::Chef, Piece::Cowboy, Piece::Cap, Piece::Beret, Piece::Tophat,
-        Piece::Viking, Piece::Frog, Piece::Pirate, Piece::Flowers, Piece::Headphones, Piece::Nonla, Piece::Links, Piece::Medal, Piece::Pearls,
+        Piece::Viking, Piece::Frog, Piece::Pirate, Piece::Flowers, Piece::Headphones, Piece::Nonla, Piece::Peaked, Piece::Deep, Piece::Disc, Piece::Fringe, Piece::Links, Piece::Medal, Piece::Pearls,
         Piece::Pearl, Piece::Lei, Piece::Bandana, Piece::Necktie, Piece::Ruff, Piece::Bib, Piece::Locket, Piece::Fishtag, Piece::Spikes,
         Piece::Camera, Piece::Moon, Piece::Leaves, Piece::Boa, Piece::Charm, Piece::Hood, Piece::Cords, Piece::Placket, Piece::Collar,
         Piece::Obi, Piece::Tulle, Piece::Beewing, Piece::Wing, Piece::Plate, Piece::Backpack, Piece::Lifepack, Piece::Shell, Piece::Patch,

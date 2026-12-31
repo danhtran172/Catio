@@ -770,7 +770,7 @@ pub fn habits(who: Who) -> usize {
     at(&own).or_else(|| at(breed)).unwrap_or(0)
 }
 
-pub const QUIRKS: [(&str, &[Skit]); 22] = [
+pub const QUIRKS: [(&str, &[Skit]); 23] = [
     // Out of the dark, and back into it.
     ("moggy black", &[(1.0, &[Go(120.0, Gait::Sneak), Do(Act::Pounce, 1.6), Do(Act::Blink, 3.0)]), (1.0, &[Do(Act::Arch, 2.4), Do(Act::LookBack, 1.6), Go(80.0, Gait::Sneak)])]),
     // One brain cell, and it is busy.
@@ -842,6 +842,16 @@ pub const QUIRKS: [(&str, &[Skit]); 22] = [
     ("moggy tortie", &[(1.2, &[Do(Act::Hiss, 1.2), Do(Act::Swipe, 0.9), Do(Act::Sulk, 5.0)]), (1.0, &[Do(Act::Tap, 4.6), Do(Act::Grumpy, 5.0), Do(Act::Rub, 3.0)])]),
     // Never quite grows up.
     ("curl", &[(1.2, &[Do(Act::Bat, 4.6), Do(Act::Roll, 2.0), Do(Act::Happy, 3.0)]), (1.0, &[Do(Act::Nudge, 2.7), Do(Act::Polite, 4.0), Do(Act::Purr, 3.0)])]),
+    // It leaps for joy, it thumps when it does not like something, it combs its ears, and it falls over when it is happy.
+    (
+        "rabbit",
+        &[
+            (1.6, &[Go(150.0, Gait::Hop), Do(Act::Flip, 2.1), Turn, Go(170.0, Gait::Run), Do(Act::Flip, 2.1), Do(Act::Flop, 3.0)]),
+            (1.2, &[Do(Act::Meerkat, 3.4), Do(Act::Tap, 2.4), Do(Act::Listen, 2.4)]),
+            (1.4, &[Do(Act::Wash, 2.6), Do(Act::Tail, 6.8), Do(Act::Loaf, 12.0)]),
+            (1.0, &[Go(70.0, Gait::Walk), Do(Act::Sniff, 1.8), Go(90.0, Gait::Trot), Do(Act::Dig, 2.4), Do(Act::Meerkat, 3.0)]),
+        ],
+    ),
 ];
 
 /// It is busy with its fur.

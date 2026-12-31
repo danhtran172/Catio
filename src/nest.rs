@@ -436,7 +436,7 @@ mod tests {
     #[ignore]
     fn draws_the_cushion() {
         use crate::cat::{self, Look};
-        use crate::pose::{pose, Act};
+        use crate::pose::Act;
         let dir = std::env::var("CATIO_DRAW").unwrap();
         for (name, k, s) in [("small", 1.25, 0.9), ("large", 4.0, 2.88)] {
             let (w, h) = (150.0 * k, 130.0 * k);
@@ -459,7 +459,7 @@ mod tests {
                         if let Some(act) = act {
                             let look = Look {
                                 breed: crate::breed::of((0, 1)),
-                                pose: pose(act, 0.4, 0.1),
+                                pose: crate::breed::of((0, 1)).pose(act, 0.4, 0.1),
                                 t: 0.4,
                                 face: 1.0,
                                 spin: 0.0,

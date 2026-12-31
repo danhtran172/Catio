@@ -230,11 +230,11 @@ impl Coins {
         }
         sheet::png(&format!("{dir}/coins-carried.png"), 1560, 840, 1.0, Some(0xb9d9d2), |pen| {
             use crate::cat::{self, Look};
-            use crate::pose::{pose, Act};
+            use crate::pose::Act;
             for (row, breed) in [0, 2, 9].into_iter().enumerate() {
                 for (i, (act, t, step)) in [(Act::Trot, 0.2, 0.2), (Act::Run, 0.2, 0.2), (Act::Run, 0.2, 0.7), (Act::Stand, 0.4, 0.0), (Act::Walk, 0.3, 0.4), (Act::Trot, 0.2, 0.6)].into_iter().enumerate() {
                     let face = if i < 3 { 1.0 } else { -1.0 };
-                    let l = Look { breed: crate::breed::of((breed, 0)), pose: pose(act, t, step), t, face, spin: 0.0, shadow: 0.7, behind: false, shape: [2.0, 0.0, 4.0][row], mop: 0.0, wear: crate::dress::BARE, keep: false };
+                    let l = Look { breed: crate::breed::of((breed, 0)), pose: crate::breed::of((breed, 0)).pose(act, t, step), t, face, spin: 0.0, shadow: 0.7, behind: false, shape: [2.0, 0.0, 4.0][row], mop: 0.0, wear: crate::dress::BARE, keep: false };
                     pen.at(130.0 + 260.0 * i as f32, 240.0 + 270.0 * row as f32, 2.0, |pen| {
                         cat::paint(pen, &l);
                         let (x, y) = cat::muzzle(&l);

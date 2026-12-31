@@ -6,7 +6,7 @@ use crate::clock::HALF;
 use crate::dress::BARE;
 use crate::layer::Layer;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
-use crate::pose::{pose, Act};
+use crate::pose::Act;
 use crate::room::{Colours, DARK, FONT, ICONS, LIGHT, YARN};
 use crate::sheet;
 use crate::skits::{as_a_kitten, lasts, Gait};
@@ -597,10 +597,10 @@ fn tile(pen: &Pen, v: &View, c: &Colours, r: Box2, face: &Face, since: Option<f3
     let (mut t, mut stride) = sheet::moment(act);
     if let Some(since) = since {
         t = since % lasts(act);
-        stride = Gait::ALL.into_iter().find(|g| g.act() == act).map_or(0.0, |g| t * g.speed().0 / g.speed().1);
+        stride = Gait::ALL.into_iter().find(|g| g.act() == act).map_or(0.0, |g| t * of(v.breed).speed(g).0 / of(v.breed).speed(g).1);
     }
     let look =
-        Look { breed: of(v.breed), pose: pose(act, t, stride).aged(v.young), t, face: 1.0, spin: 0.0, shadow: if now { 0.4 } else { 0.7 }, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: since.is_none() };
+        Look { breed: of(v.breed), pose: of(v.breed).pose(act, t, stride).aged(v.young), t, face: 1.0, spin: 0.0, shadow: if now { 0.4 } else { 0.7 }, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: since.is_none() };
     pen.at(x, y, 0.6, |pen| {
         cat::paint(pen, &look);
         if let Some((bit, at)) = floats(act) {
@@ -617,7 +617,8 @@ fn tile(pen: &Pen, v: &View, c: &Colours, r: Box2, face: &Face, since: Option<f3
     }
     // Whoever looks closer is told when.
     let when = if v.vi { format!("Từ {HALF} tháng tuổi") } else { format!("From {HALF} months on") };
-    let name = if later && since.is_some() { &when } else if v.vi { face.2 } else { face.1 };
+    let own = Some(act).filter(|_| of(v.breed).hare()).and_then(crate::hare::called).unwrap_or((face.1, face.2));
+    let name = if later && since.is_some() { &when } else if v.vi { own.1 } else { own.0 };
     pen.text(name, bx(r.x - 8.0, r.bottom() - 21.0, r.w + 16.0, 18.0), FONT, 11.5, if now { 650 } else { 400 }, Align::Center, ink(if later { c.dim } else { c.text }));
 }
 

@@ -656,7 +656,7 @@ impl Cat {
         let run = |c: &mut Cat, way: f32| {
             c.x += way * speed * dt;
             c.faces = way;
-            c.stride += speed * dt / (82.0 * h.s * c.shape.small());
+            c.stride += speed * dt / (c.bound() * h.s * c.shape.small());
             c.act(Act::Run, 1.0);
         };
         match e {

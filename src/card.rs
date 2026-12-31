@@ -21,7 +21,7 @@ use crate::pantry::{Food, Goes, Pantry};
 use crate::park;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
 use crate::pet::{self, Facts};
-use crate::pose::{pose, Act};
+use crate::pose::Act;
 use crate::prefs::{self, Item, Prefs};
 use crate::purse;
 use crate::qte::{Prize, Qte};
@@ -255,7 +255,7 @@ fn groups(care: bool) -> &'static [Group] {
 /// Above the settings: which cat it is, and the way to another one.
 const WHO: f32 = 58.0;
 /// The cats to choose from: how many breeds in a row, the room for each, and how many coats in a row.
-const KINDS: usize = 8;
+const KINDS: usize = 9;
 const FUR: usize = 4;
 const CAT: (f32, f32) = (72.0, 103.0);
 /// How many letters a name has at most.
@@ -1905,7 +1905,7 @@ fn who(pen: &Pen, c: &Colours, v: &View, r: Box2, on: bool) {
         pen.haze(r.x + 30.0, r.y + 24.0, 25.0, 22.0, Ink(0xd8c4ae, 0.3));
     }
     pen.at(r.x + 30.0, r.bottom() - 6.0, 0.42, |pen| {
-        cat::paint(pen, &Look { breed: of(v.who), pose: pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: true })
+        cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: true })
     });
     let (breed, coat) = (&BREEDS[v.who.0], of(v.who));
     let wide = r.w - 60.0 - 100.0;
@@ -1935,7 +1935,7 @@ fn cat_of(pen: &Pen, c: &Colours, v: &View, r: Box2, f: &'static Fur, name: &str
     }
     let shadow = if mine { 0.4 } else { 0.8 };
     pen.at(x + 2.0, y, 0.64, |pen| {
-        cat::paint(pen, &Look { breed: f, pose: pose(if waves { Act::Wave } else { Act::Sit }, t, 0.0), t, face: 1.0, spin: 0.0, shadow, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: !waves })
+        cat::paint(pen, &Look { breed: f, pose: f.pose(if waves { Act::Wave } else { Act::Sit }, t, 0.0), t, face: 1.0, spin: 0.0, shadow, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: !waves })
     });
     pen.text(name, bx(r.x + 1.0, y + 9.0, r.w - 2.0, 26.0), FONT, 11.0, if mine { 650 } else { 400 }, Align::Below, ink(if mine || over { c.text } else { c.dim }));
 }
@@ -1948,7 +1948,7 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
     let (shape, wear) = if new { (2.0, dress::BARE) } else { (v.shape, v.worn) };
     let aged = |kid: bool| if new && !kid { 0.0 } else { v.young };
     let look = |f: &'static Fur, young: f32, spin: f32, keep: bool| {
-        (Look { breed: f, pose: pose(Act::Sit, 0.0, 0.0).aged(young), t: 0.0, face: 1.0, spin, shadow: 0.8, behind: false, shape, mop: 0.0, wear, keep }, tall(young))
+        (Look { breed: f, pose: f.pose(Act::Sit, 0.0, 0.0).aged(young), t: 0.0, face: 1.0, spin, shadow: 0.8, behind: false, shape, mop: 0.0, wear, keep }, tall(young))
     };
     let stage = turntable();
     let [wall, moon, floor] = if v.dark { [0x3f6660, 0x55807a, 0x2f4e4a] } else { [0x7fb3a8, 0xa3cbc2, 0x5f978c] };
@@ -2049,7 +2049,7 @@ fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
             pen.haze(RIM + 36.0, RIM + 32.0, 30.0, 27.0, Ink(0xd8c4ae, 0.3));
         }
         pen.at(RIM + 36.0, ground, 0.54, |pen| {
-            cat::paint(pen, &Look { breed: of(v.who), pose: pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear: v.wear, keep: true })
+            cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear: v.wear, keep: true })
         });
     }
     // Without a name it is what it is, and on the other side you can give it one.
@@ -2142,7 +2142,7 @@ fn wardrobe(pen: &Pen, c: &Colours, v: &View) {
     let look = |wear: Outfit| {
         // What it has on its back can only be seen from the side.
         let (face, spin) = wear.worn(2).map_or((0.0, 0.0), dress::turned);
-        Look { breed: of(v.who), pose: pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear, keep: true }
+        Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear, keep: true }
     };
     let cat = |pen: &Pen, x: f32, y: f32, k: f32, wear: Outfit| pen.at(x, y, k, |pen| cat::paint(pen, &look(wear)));
     // On a peg: the middle of it below its upper edge, and how large. What is worn on the neck is small, so one looks at it from nearer.

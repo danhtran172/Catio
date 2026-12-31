@@ -200,6 +200,11 @@ impl Bone {
         let y = q.dot(s.front);
         Some(s.cut((q - s.front * y).len(), y, self.ra + (self.rb - self.ra) * h, h))
     }
+    /// Where a point is on something flat and long: along it, across, and on which side of it, each from -1 to 1.
+    pub fn leaf(&self, p: V) -> Option<V> {
+        let (e, q) = (self.egg.as_ref()?, p - self.a);
+        Some(V(q.dot(e.axes[0]) / e.radii[0], q.dot(e.axes[1]) / e.radii[1], q.dot(e.axes[2]) / e.radii[2]))
+    }
     /// How far along the bone a point is, 0 to 1.
     pub fn part_way(&self, p: V) -> f32 {
         ((p - self.a).dot(self.along) * self.inv).clamp(0.0, 1.0)

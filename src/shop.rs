@@ -9,7 +9,7 @@ use crate::dress::{self, Outfit, MANY, THINGS};
 use crate::faces::{self, Area, RIM};
 use crate::layer::Layer;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
-use crate::pose::{pose, Act};
+use crate::pose::Act;
 use crate::room::{Colours, DARK, FONT, ICONS, LIGHT, YARN};
 use crate::sheet;
 use crate::sys;
@@ -624,7 +624,7 @@ fn put(pen: &Pen, all: &Pictures, now: &Now, w: Ware, r: Box2) {
 /// The cat with this on, turned like this.
 fn model(pen: &Pen, now: &Now, wear: Outfit, (face, spin): (f32, f32), keep: bool, (x, y, k): (f32, f32, f32)) {
     pen.at(x, y, k, |pen| {
-        cat::paint(pen, &Look { breed: of(now.who), pose: pose(Act::Sit, 0.0, 0.0).aged(now.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: now.shape, mop: now.mop, wear, keep })
+        cat::paint(pen, &Look { breed: of(now.who), pose: of(now.who).pose(Act::Sit, 0.0, 0.0).aged(now.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: now.shape, mop: now.mop, wear, keep })
     });
 }
 /// What it has on its back can only be seen from the side.
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn everything_has_its_place() {
         for at in 0..SHELVES {
-            assert!(pages(at) <= 2, "{at}");
+            assert!(pages(at) <= 3, "{at}");
             for page in 0..pages(at) {
                 let all = spots(at, page, at < 3);
                 for (i, (a, p)) in all.iter().enumerate() {
@@ -978,7 +978,10 @@ mod tests {
         s.focus = spots(0, 0, false).iter().position(|x| x.1 == Pick::After);
         assert_eq!(s.key(VK_RETURN, &now(0)), None);
         assert_eq!((s.page, spots(0, 1, false)[s.focus.unwrap()].1), (1, Pick::After));
-        s.wheel(-1.0);
+        s.wheel(1.0);
+        assert_eq!(s.page, 0);
+        // And after the last one comes the first.
+        (0..pages(0)).for_each(|_| s.wheel(-1.0));
         assert_eq!(s.page, 0);
         assert_eq!(s.key(VK_ESCAPE, &now(0)), Some(Pick::Close));
     }

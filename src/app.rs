@@ -32,7 +32,7 @@ use crate::toys::{self, Play, Toy};
 use crate::update::{self, Rounds, State};
 use crate::ware;
 use crate::will::Wish;
-use crate::words::WORDS;
+use crate::words::said;
 use crate::world::World;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -1502,6 +1502,7 @@ impl App {
             // It does not walk away from under its menu.
             self.cat.still = self.card.is_cat() && !self.cat.outside();
             self.cat.care.hair = if breed::of(self.cfg.who()).fluff > 1.0 { crate::clock::LONG_HAIR } else { 1.0 };
+            self.cat.hare = breed::of(self.cfg.who()).hare();
             self.cat.care.born = crate::body::born(breed::BREEDS[self.cfg.who().0].id);
             // Small steps, however long it has been.
             let n = (dt * 60.0).ceil().max(1.0);
@@ -1806,7 +1807,7 @@ impl App {
         // The paws are at this point of the window.
         // What floats around it stays readable when the cat is small.
         let more = (0.92 * self.world.k / s).max(1.0);
-        let (ax, ay) = (60.0 * s + 52.0 * s * more, 100.0 * s + 48.0 * s * more);
+        let (ax, ay) = (60.0 * s + 52.0 * s * more, 100.0 * s + 48.0 * s * more + if c.hare { cat::EARS * s } else { 0.0 });
         let (x, y) = ((c.x - ax).floor(), (c.y - ay).floor());
         let (fx, fy) = (c.x - ax - x, c.y - ay - y);
         let _ = self.layer.show(x as i32, y as i32, (ax * 2.0) as i32 + 1, (ay + 20.0 * s) as i32 + 1, |pen| {
@@ -1827,11 +1828,11 @@ impl App {
                     cat::bit(pen, m.kind, ((m.x - c.x) / s, (m.y - c.y) / s), m.size * more.sqrt(), m.part());
                 }
                 if let Some((w, age)) = c.says.filter(|s| s.1 > 0.0) {
-                    let (x, y) = cat::crown(&look);
+                    let (x, y) = cat::above(&look);
                     // Behind an icon only the word comes out.
                     let y = c.veil().and_then(|v| v.line).map_or(y, |l| y.min((l - c.y) / s));
                     let grown = (age * 9.0).min(1.0).min((1.5 - age) * 9.0);
-                    pen.at(x + 4.0, y - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), WORDS[w], vi, grown, c.clock));
+                    pen.at(x + 4.0, y - 2.0, more, |pen| cat::bubble(pen, (0.0, 0.0), said(w, c.hare), vi, grown, c.clock));
                 }
             })
         });

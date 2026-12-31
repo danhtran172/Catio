@@ -1,4 +1,4 @@
-//! What a cat can wear: eighteen things for each of three places, each with a colour of its own. They are built round the body it has right now, so they
+//! What a cat can wear: eighteen things for each of three places and two more for the head, each with a colour of its own. They are built round the body it has right now, so they
 //! fit every breed, from skinny to round, asleep, on the run or held by its scruff.
 use crate::cat::{seen, BACK, FRONT, TRUNK};
 use crate::cloth::{woven, Block, Piece, Tile};
@@ -18,8 +18,9 @@ const fn thing(id: &'static str, en: &'static str, vi: &'static str, dye: u32, p
     Thing { id, en, vi, dye, price }
 }
 /// How many there are.
-pub const MANY: usize = 54;
-/// Three for each place, in the order of `SLOTS`, and then fifteen more for each of them. New ones come last: where the others are does not change.
+pub const MANY: usize = 56;
+/// Three for each place, in the order of `SLOTS`, then fifteen more for each of them, and then hoods. New ones come last: where the others are does not
+/// change.
 #[rustfmt::skip]
 pub const THINGS: [Thing; MANY] = [
     thing("beanie", "Beanie", "Nón len", 0xd9534a, 10),
@@ -79,17 +80,23 @@ pub const THINGS: [Thing; MANY] = [
     thing("backpack", "Backpack", "Ba lô mèo", 0xd9534a, 20),
     thing("astronaut", "Spacesuit", "Áo phi hành gia", 0xf2ece0, 30),
     thing("turtle", "Turtle shell", "Mai rùa", 0x4f8a5b, 25),
+    // For the head again.
+    thing("assassin", "Assassin's hood", "Mũ trùm sát thủ", 0xf2ece0, 25),
+    thing("overlord", "Overlord's hood", "Mũ trùm chúa tể", 0x4f8a5b, 25),
 ];
 /// Where these fifteen begin.
 const HEADS: usize = 9;
 const NECKS: usize = 24;
 const COATS: usize = 39;
+const HOODS: usize = 54;
 /// The place this is for.
 pub const fn slot(i: usize) -> usize {
     if i < HEADS {
         i / 3
-    } else {
+    } else if i < HOODS {
         (i - HEADS) / 15
+    } else {
+        0
     }
 }
 /// What there is to see of some of them is behind the cat. How it has to stand for that: to the side, and turned further.
@@ -108,6 +115,10 @@ pub fn cloak(i: usize) -> bool {
 /// Is it a top, with a hole for the neck?
 pub fn hollow(i: usize) -> bool {
     slot(i) == 2 && !matches!(THINGS[i].id, "angel" | "backpack" | "turtle")
+}
+/// Does it have a hood over its head?
+pub fn hooded(o: &Outfit) -> bool {
+    o.worn(0).is_some_and(|i| i >= HOODS)
 }
 /// All that there is for this place.
 pub fn of(place: usize) -> impl Iterator<Item = usize> {
@@ -346,9 +357,13 @@ impl Fit<'_> {
     #[allow(clippy::too_many_arguments)]
     fn load(&self, to: &mut Vec<Bone>, limb: u8, part: u8, what: Piece, at: V, axes: [V; 3], by: [f32; 3]) {
         // What it has on its back is pressed into the fur when it lies on that.
+        self.put(to, limb, part, what, at + self.clear(what, at, axes, by, 1.5), axes, by);
+    }
+    /// How far this has to go up to be no more than `deep` in the ground.
+    fn clear(&self, what: Piece, at: V, axes: [V; 3], by: [f32; 3], deep: f32) -> V {
         let above = seen(V(0.0, 1.0, 0.0));
         let low = Block::of(what).filter(|_| self.floor).map_or(0.0, |b| b.lowest([0, 1, 2].map(|i| axes[i].dot(above) * by[i])) + at.dot(above));
-        self.put(to, limb, part, what, at + above * (-1.5 - low).max(0.0), axes, by);
+        above * (-deep - low).max(0.0)
     }
     #[allow(clippy::too_many_arguments)]
     fn put(&self, to: &mut Vec<Bone>, limb: u8, part: u8, what: Piece, at: V, axes: [V; 3], by: [f32; 3]) {
@@ -395,7 +410,8 @@ impl Fit<'_> {
                 6 | 7 => self.top(&mut to, limb, i),
                 HEADS..NECKS => self.hats(&mut to, limb, i),
                 NECKS..COATS => self.necks(&mut to, limb, i),
-                _ => self.coats(&mut to, limb, i),
+                COATS..HOODS => self.coats(&mut to, limb, i),
+                _ => self.hoods(&mut to, limb, i, o.worn(1).is_none() && !o.worn(2).is_some_and(hollow)),
             }
         }
         to.into_iter().map(Bone::sleek).collect()
@@ -502,6 +518,54 @@ impl Fit<'_> {
         let (s, c) = if what == Santa { 0.62f32 } else { 0.0 }.sin_cos();
         let (ahead, side) = (ahead * c - self.skull[2] * s, self.skull[2] * c + ahead * s);
         self.put(to, limb, part(i, false), what, self.on_head(-1.5, self.size[1] * 0.76, 0.0), [ahead, up, side], self.hat());
+    }
+    /// What of a hood falls over the shoulders: lower in front, and frayed all along its edge.
+    fn mantle(&self, to: &mut Vec<Bone>, limb: u8, i: usize) {
+        let (at, n, ahead, r) = self.throat();
+        let row = |down: f32, out: f32, deep: f32, thick: f32| {
+            let mut all = self.around(at - n * down, n, ahead, r, out);
+            for (k, p) in all.iter_mut().enumerate() {
+                let front = 0.5 + 0.5 * (k as f32 / ROUND as f32 * TAU).cos();
+                *p = self.lies(*p - n * (deep * front * front), thick);
+            }
+            all
+        };
+        let mut low = [V::default(); ROUND];
+        for (down, out, deep, thick) in [(0.4, 0.3, 0.3, 1.5), (2.4, 0.3, 0.8, 1.2)] {
+            low = row(down, out, deep, thick);
+            to.extend((0..ROUND).map(|k| Bone::new(limb, part(i, false), low[k], thick, low[(k + 1) % ROUND], thick, 2.4).span(k as f32, k as f32 + 1.0)));
+        }
+        for k in 0..ROUND {
+            let (a, b) = (low[k], low[(k + 1) % ROUND]);
+            let t = (a - b).unit();
+            let out = cross(n, t).unit();
+            // It hangs over the fur below it, not in it.
+            let at = self.lies((a + b) * 0.5 - n * 0.8 + out * 0.7, 1.2);
+            let lift = (0.6 - field(self.body, at - n * 2.4)).clamp(0.0, 2.4);
+            let up = (n * 2.4 - out * lift).unit();
+            self.put(to, limb, part(i, false), Piece::Fringe, at, [cross(up, t).unit(), up, t], [0.9, 0.9, (a - b).len() / 5.6 * 1.04]);
+        }
+        if i > HOODS {
+            for k in [2, ROUND - 2] {
+                let out = (low[k] - (at - n * 2.4)).unit();
+                let side = cross(out, n).unit();
+                self.put(to, limb + 2, part(i, false), Piece::Disc, low[k] + n * 0.8 + out * 2.0, [out, cross(side, out), side], [0.74; 3]);
+            }
+        }
+    }
+    /// If its neck is `bare` that lies round it, and else there would be too much there.
+    fn hoods(&self, to: &mut Vec<Bone>, limb: u8, i: usize, bare: bool) {
+        if bare {
+            self.mantle(to, limb, i);
+        }
+        // It is wide, and some have cheeks that need more room still.
+        let trunk = &self.body[..self.body.partition_point(|b| b.limb() == 0)];
+        let far = (0..6).fold(self.size[2], |far, _| far - field(trunk, self.on_head(2.0, -5.5, far)));
+        let [x, y, z] = self.hat();
+        let (what, by) = ([Piece::Peaked, Piece::Deep][i - HOODS], [x * 1.05, y * 1.07, (z * 1.10).max((far + 2.2) / 17.4)]);
+        // It gives way to the ground when the head lies on it.
+        let at = self.head + self.clear(what, self.head, self.skull, by, 3.0);
+        self.put(to, limb + 1, part(i, false), what, at, self.skull, by);
     }
     /// One of these from each point of a ring to the next, `size` times as large, and every other one a little different if there are `two`.
     #[allow(clippy::too_many_arguments)]
@@ -913,6 +977,8 @@ const HAT_INKS: [Inks; 15] = [
     [(Own, 0.45), COAL, (Pale(0.6), 0.45), STEEL],
     [OWN, (Is(0xecd9a6), 0.0), (Is(0xb48a4c), 0.1), (Is(0xf2c84b), 0.0)],
 ];
+/// The cloth, its seam, its inside, and gold.
+const HOOD_INKS: [Inks; 2] = [[OWN, (Deep(0.20), 0.0), (Deep(0.45), 0.0), GOLDEN]; 2];
 /// What goes round the neck, and what hangs from it. Only one of the two may be of Blender.
 #[rustfmt::skip]
 const NECK_INKS: [[Inks; 2]; 15] = [
@@ -959,6 +1025,16 @@ fn inked(k: Ink, own: Rgb) -> Rgb {
         Is(c) => rgb(c),
     }
 }
+/// The coarse cloth of a hood that has been out in all weathers: bleached here and there, and with the dust of the road along its edges.
+fn faded(c: Rgb, at: &Spot) -> Rgb {
+    let q = at.skull;
+    let threads = 1.0 - woven(Tile::Twill, q.1.atan2(q.2) / TAU * 20.0, q.0 / 5.0, at.dot / 5.0);
+    let c = c.map(|v| v * (1.0 - 0.30 * threads));
+    let spots = step(0.42, 0.78, noise(q * 0.16) * 0.7 + noise(q * 0.55 + V(7.0, 3.0, 5.0)) * 0.3);
+    let edge = step(1.0, 9.0, q.0) * 0.5 + step(-8.0, -24.0, q.1) * 0.5;
+    let dust = (edge * (0.35 + 0.65 * noise(q * 0.45 + V(2.0, 9.0, 4.0)))).min(1.0);
+    blend(blend(c, [0.80, 0.77, 0.70], 0.16 * spots), [0.47, 0.38, 0.28], 0.42 * dust)
+}
 /// How bright the lamp, and the window behind you, are in something smooth.
 fn gleam(n: V) -> f32 {
     step(0.90, 0.985, n.dot(V(-0.264, 0.413, 0.872))) * 0.75 + step(0.5, 0.95, n.dot(V(0.55, -0.62, 0.56))) * 0.16
@@ -972,7 +1048,8 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
         let inks = match i {
             HEADS..NECKS => &HAT_INKS[i - HEADS],
             NECKS..COATS => &NECK_INKS[i - NECKS][extra as usize],
-            _ => &COAT_INKS[i - COATS][extra as usize],
+            COATS..HOODS => &COAT_INKS[i - COATS][extra as usize],
+            _ => &HOOD_INKS[i - HOODS],
         };
         let all = much.iter().sum::<f32>().max(1e-3);
         let (mut c, mut shine) = ([0.0; 3], 0.0);
@@ -983,7 +1060,7 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
         }
         let c = darker(c, 1.0 - lit);
         if shine < 0.02 {
-            return c;
+            return if i < HOODS { c } else { faded(c, at) };
         }
         let e = 0.25;
         let n = [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)].iter().fold(V::default(), |s, k| s + *k * bone.far(at.p + *k * e));
@@ -1008,6 +1085,10 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
             0 => blend(own, rgb(0xf7edd6), 1.0 - step(0.05, 0.08, thick.abs())),
             _ => darker(own, 0.10 + 0.10 * noise(at.p * 1.1)),
         };
+    }
+    if i >= HOODS {
+        // It lies in folds.
+        return faded(darker(own, 0.27 * (0.80 - woven(Tile::Cape, h / ROUND as f32 * 3.0, at.skull.1 / 42.0, at.dot / 21.0)).max(0.0)), at);
     }
     let k = i - COATS;
     // The bands round the neck, and straps.
@@ -1156,7 +1237,7 @@ mod tests {
     fn its_places_are_in_order() {
         assert!((0..MANY).all(|i| known(THINGS[i].id) == Some(i) && DYES.iter().any(|d| d.0 == THINGS[i].dye)));
         for place in 0..3 {
-            assert!(of(place).count() == 18 && of(place).all(|i| slot(i) == place));
+            assert!(of(place).count() == [20, 18, 18][place] && of(place).all(|i| slot(i) == place));
         }
         // The bell is a present. In every place there is something for what you have at first, and nothing is dear.
         assert!(THINGS.iter().all(|t| (10..=30).contains(&t.price) || t.id == "bell" && t.price == 0));

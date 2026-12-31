@@ -165,7 +165,7 @@ pub fn poses(path: &str, breed: usize) -> Result<()> {
             let (t, stride) = moment(*act);
             let (x, y) = ((i % 10) as f32 * 130.0 + 65.0, (i / 10) as f32 * 140.0 + 118.0);
             pen.at(x, y, 1.0, |pen| {
-                let l = Look { breed: some(breed), pose: pose(*act, t, stride), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
+                let l = Look { breed: some(breed), pose: some(breed).pose(*act, t, stride), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
                 cat::paint(pen, &l);
                 match act {
                     Act::Sleep => cat::bit(pen, cat::Bit::Z, (30.0, -48.0), 9.0, 0.3),
@@ -188,7 +188,7 @@ fn film(path: &str, breed: usize, from: usize) -> Result<()> {
                 let t = k as f32 * 0.16;
                 let (x, y) = (k as f32 * 130.0 + 65.0, i as f32 * 130.0 + 108.0);
                 pen.at(x, y, 1.0, |pen| {
-                    cat::paint(pen, &Look { breed: some(breed), pose: pose(*act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                    cat::paint(pen, &Look { breed: some(breed), pose: some(breed).pose(*act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: *act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
                 });
             }
             pen.text(&format!("{act:?}"), bx(4.0, i as f32 * 130.0 + 2.0, 120.0, 16.0), "Segoe UI", 10.0, 600, Align::Center, ink(0x555555));
@@ -205,7 +205,7 @@ fn memes(path: &str, breed: usize) -> Result<()> {
                 let t = moment(*act).0 + k as f32 * 0.21;
                 let (x, y) = (((i % 4) * 2 + k) as f32 * 195.0 + 97.0, (i / 4) as f32 * 370.0 + 320.0);
                 pen.at(x, y, 2.6, |pen| {
-                    cat::paint(pen, &Look { breed: some(breed), pose: Pose { halo: 0.0, ..pose(*act, t, t) }, t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                    cat::paint(pen, &Look { breed: some(breed), pose: Pose { halo: 0.0, ..some(breed).pose(*act, t, t) }, t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
                 });
                 let word =
                     [(Act::Huh, "Huh?"), (Act::Happy, "Happy happy happy"), (Act::Oiia, "O I I A I O"), (Act::Cough, "Khặc khặc!"), (Act::Load, "Đang tải...")].iter().find(|w| w.0 == *act && k == 0);
@@ -223,7 +223,7 @@ fn likeness(path: &str) -> Result<()> {
     const WHO: [(Act, &str, &str, f32); 4] = [(Act::Drool, "moggy", "tabby", 2.6), (Act::Cough, "van", "cream", 0.9), (Act::Ascend, "van", "black", 1.6), (Act::Load, "moggy", "orange", 1.6)];
     png(path, 1960, 560, 1.0, Some(0xe9e9e9), |pen| {
         for (i, (act, breed, coat, t)) in WHO.into_iter().enumerate() {
-            let look = Look { breed: of(find(breed, coat)), pose: pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
+            let look = Look { breed: of(find(breed, coat)), pose: of(find(breed, coat)).pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
             pen.at(i as f32 * 490.0 + 245.0, 510.0, 4.2 - 1.0 * look.pose.halo, |pen| cat::paint(pen, &look));
         }
     })
@@ -237,7 +237,7 @@ fn small(path: &str) -> Result<()> {
         for (i, (act, breed, coat, by)) in WHO.into_iter().enumerate() {
             for k in 0..16 {
                 let t = 0.2 + (k % 8) as f32 * by;
-                let look = Look { breed: of(find(breed, coat)), pose: pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
+                let look = Look { breed: of(find(breed, coat)), pose: of(find(breed, coat)).pose(act, t, t), t, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
                 pen.at(k as f32 * 75.0 + 37.0, i as f32 * 98.0 + 86.0, 0.675, |pen| cat::paint(pen, &look));
             }
         }
@@ -250,7 +250,7 @@ fn joints(path: &str, breed: &'static crate::breed::Fur) -> Result<()> {
     png(path, 2000, 1680, 1.0, Some(0xe9e9e9), |pen| {
         for (row, (act, times)) in WHO.into_iter().enumerate() {
             for (k, (t, face)) in [(times[0], 1.0), (times[1], 1.0), (times[1], 0.35), (times[1], -0.35), (times[1], -1.0)].into_iter().enumerate() {
-                let look = Look { breed, pose: Pose { halo: 0.0, ..pose(act, t, t) }, t, face, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
+                let look = Look { breed, pose: Pose { halo: 0.0, ..breed.pose(act, t, t) }, t, face, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
                 pen.at(k as f32 * 400.0 + 200.0, row as f32 * 410.0 + 400.0, 4.2, |pen| cat::paint(pen, &look));
             }
         }
@@ -296,7 +296,7 @@ fn soles(path: &str) -> Result<()> {
                 let face = if row % 2 == 0 { 1.0 } else { -1.0 };
                 let (x, y) = (k as f32 * 400.0 + 200.0, row as f32 * 250.0 + 225.0);
                 pen.at(x, y, 3.6, |pen| {
-                    cat::paint(pen, &Look { breed: some([0, 1, 3, 7, 8, 11][row]), pose: pose(act, t, t), t, face, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                    cat::paint(pen, &Look { breed: some([0, 1, 3, 7, 8, 11][row]), pose: some([0, 1, 3, 7, 8, 11][row]).pose(act, t, t), t, face, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
                 });
             }
         }
@@ -325,10 +325,70 @@ fn gaits(path: &str, breed: usize) -> Result<()> {
                             pen.line(&[(m, 6.0), (m, 9.0)], 1.0, ink(0x777777));
                         }
                     }
-                    cat::paint(pen, &Look { breed: some(breed), pose: pose(g.act(), 1.0, at), t: at, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                    cat::paint(pen, &Look { breed: some(breed), pose: some(breed).pose(g.act(), 1.0, at), t: at, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
                 });
             }
             pen.text(&format!("{g:?}"), bx(4.0, i as f32 * 160.0 + 4.0, 80.0, 16.0), "Segoe UI", 11.0, 600, Align::Center, ink(0x555555));
+        }
+    })
+}
+
+/// The one that looks like a rabbit: its coats, all around it, every gait and leap moment by moment, and whatever else it does.
+pub fn hare(dir: &str) -> Result<()> {
+    use crate::skits::Gait;
+    let _ = std::fs::create_dir_all(dir);
+    let look = |coat: usize, act: Act, t: f32, stride: f32, spin: f32, face: f32| {
+        let breed = of((find("rabbit", "").0, coat));
+        Look { breed, pose: breed.pose(act, t, stride), t, face, spin, shadow: 1.0, behind: act == Act::Peek, shape: 2.0, mop: 0.0, wear: BARE, keep: false }
+    };
+    png(&format!("{dir}/hare-coats.png"), 1600, 1560, 1.0, Some(0xb9d9d2), |pen| {
+        for i in 0..8 {
+            let x = 100.0 + (i % 4) as f32 * 400.0;
+            for (j, act) in [Act::Sit, Act::Stand].into_iter().enumerate() {
+                pen.at(x + j as f32 * 200.0, 290.0 + (i / 4) as f32 * 300.0, 2.5, |pen| cat::paint(pen, &look(i, act, 0.4, 0.0, 0.0, if j == 0 { 0.0 } else { 1.0 })));
+            }
+            pen.at(100.0 + i as f32 * 200.0, 850.0, 2.0, |pen| cat::paint(pen, &look(3, Act::Stand, 0.4, 0.0, i as f32 * std::f32::consts::TAU / 8.0, 1.0)));
+            for (row, act) in [Act::Sit, Act::Stand, Act::Tail].into_iter().enumerate() {
+                let l = look(i, act, 0.6, 0.0, 0.0, 1.0);
+                let young = [1.0, 0.75, 0.5, 0.25, 0.0, 0.0, 0.0, 0.0][i];
+                let shape = [2.0, 2.0, 2.0, 2.0, 0.0, 1.0, 3.0, 4.0][i];
+                pen.at(100.0 + i as f32 * 200.0, 1070.0 + row as f32 * 220.0, 1.9 * tall(young), |pen| cat::paint(pen, &Look { pose: l.pose.aged(young), shape, ..l }));
+            }
+        }
+    })?;
+    png(&format!("{dir}/hare-gaits.png"), 1920, 1330, 1.0, Some(0xe9e9e9), |pen| {
+        for (i, g) in Gait::ALL.into_iter().enumerate() {
+            let (_, stride) = crate::hare::speed(g);
+            for k in 0..12 {
+                let (at, y) = (k as f32 / 12.0, i as f32 * 190.0 + 160.0);
+                pen.at(k as f32 * 160.0 + 80.0, y, 1.35, |pen| {
+                    for m in (-6..14).map(|m| m as f32 * 20.0 - at * stride).filter(|m| m.abs() < 54.0) {
+                        pen.line(&[(m, 6.0), (m, 9.0)], 1.0, ink(0x777777));
+                    }
+                    cat::paint(pen, &look(1, g.act(), 1.0, at, 0.0, 1.0));
+                });
+            }
+        }
+        for (i, (act, secs)) in [(Act::Flip, 1.8), (Act::Tap, 0.6)].into_iter().enumerate() {
+            for k in 0..12 {
+                pen.at(k as f32 * 160.0 + 80.0, 1110.0 + i as f32 * 190.0, 1.35, |pen| cat::paint(pen, &look(3, act, k as f32 / 11.0 * secs, 0.0, 0.0, 1.0)));
+            }
+        }
+    })?;
+    for (n, acts) in Act::ALL.chunks(60).enumerate() {
+        png(&format!("{dir}/hare-acts-{n}.png"), 1800, 1200, 1.0, Some(0xe9e9e9), |pen| {
+            for (i, act) in acts.iter().enumerate() {
+                let (t, stride) = moment(*act);
+                let (x, y) = ((i % 10) as f32 * 180.0 + 90.0, (i / 10) as f32 * 200.0 + 175.0);
+                pen.at(x, y, 1.45, |pen| cat::paint(pen, &look([3, 1][i % 2], *act, t, stride, 0.0, 1.0)));
+                pen.text(&format!("{act:?}"), bx(x - 60.0, y + 5.0, 120.0, 16.0), "Segoe UI", 11.0, 400, Align::Center, ink(0x555555));
+            }
+        })?;
+    }
+    // Something on its head, round its neck and on its back.
+    png(&format!("{dir}/hare-worn.png"), 1800, 1000, 1.0, Some(0xe9e9e9), |pen| {
+        for i in 0..crate::dress::MANY {
+            pen.at((i % 12) as f32 * 150.0 + 75.0, (i / 12) as f32 * 195.0 + 180.0, 1.35, |pen| cat::paint(pen, &Look { wear: BARE.only(Some(i)), ..look(4, Act::Sit, 0.4, 0.0, 0.0, 1.0) }));
         }
     })
 }
@@ -379,7 +439,7 @@ fn props(path: &str, zoom: f32) -> Result<()> {
     png(path, acts.len() as u32 * 200, 200, 1.0, None, |pen| {
         for (i, act) in acts.into_iter().enumerate() {
             pen.at(i as f32 * 200.0 + 100.0, 170.0, zoom, |pen| {
-                cat::paint(pen, &Look { breed: some(1), pose: pose(act, 0.5, 0.0), t: 0.5, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                cat::paint(pen, &Look { breed: some(1), pose: some(1).pose(act, 0.5, 0.0), t: 0.5, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
             });
         }
     })
@@ -396,7 +456,7 @@ pub fn worn(dir: &str) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
     let cat = |pen: &Pen, breed, act: Act, face, shape, wear| {
         let (t, stride) = moment(act);
-        cat::paint(pen, &Look { breed, pose: pose(act, t, stride), t, face, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape, mop: 0.0, wear, keep: false })
+        cat::paint(pen, &Look { breed, pose: breed.pose(act, t, stride), t, face, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape, mop: 0.0, wear, keep: false })
     };
     // Three of them at once, so that three pictures show the first nine.
     let set = |k: usize| (0..3).fold(BARE, |mut o: Outfit, s| {
@@ -416,10 +476,10 @@ pub fn worn(dir: &str) -> Result<()> {
             pen.at(355.0 * col + 160.0, 740.0 * row + 650.0, 5.2, |pen| cat(pen, some([1, 5, 1, 0, 5, 1, 0, 1, 5][i]), Act::Sit, [1.0, 0.0][i % 2], 2.0, BARE.only(Some(i))));
         }
     })?;
-    // The fifteen that came later for each place, from three sides.
+    // Those that came later for each place, from three sides.
     for place in 0..3 {
         let all: Vec<usize> = crate::dress::of(place).skip(3).collect();
-        png(&format!("{dir}/worn-more-{place}.png"), 1800, 1260, 1.0, Some(0xe9e9e9), |pen| {
+        png(&format!("{dir}/worn-more-{place}.png"), 1800, all.len().div_ceil(5) as u32 * 420, 1.0, Some(0xe9e9e9), |pen| {
             for (n, i) in all.iter().enumerate() {
                 let (col, row) = ((n % 5) as f32, (n / 5) as f32);
                 pen.at(360.0 * col + 105.0, 420.0 * row + 385.0, 3.0, |pen| cat(pen, some([1, 0, 5][n % 3]), Act::Sit, 0.0, 2.0, BARE.only(Some(*i))));
@@ -458,7 +518,7 @@ pub fn worn(dir: &str) -> Result<()> {
 pub fn fed(dir: &str) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
     let cat = |pen: &Pen, breed, act, face, shape, mop| {
-        cat::paint(pen, &Look { breed, pose: pose(act, 0.3, 0.1), t: 0.3, face, spin: 0.0, shadow: if act == Act::Dangle { 0.0 } else { 1.0 }, behind: false, shape, mop, wear: BARE, keep: false })
+        cat::paint(pen, &Look { breed, pose: breed.pose(act, 0.3, 0.1), t: 0.3, face, spin: 0.0, shadow: if act == Act::Dangle { 0.0 } else { 1.0 }, behind: false, shape, mop, wear: BARE, keep: false })
     };
     let (w, h) = (145.0, 135.0);
     for (name, act) in [("stands", Act::Stand), ("sits", Act::Sit), ("held", Act::Dangle), ("lies", Act::Loaf)] {
@@ -495,7 +555,7 @@ pub fn breeds(path: &str, act: Act, first: usize) -> Result<()> {
         for (row, b) in some.iter().enumerate() {
             for (i, c) in b.coats.iter().enumerate() {
                 let (x, y) = (i as f32 * 130.0 + 65.0, row as f32 * 150.0 + 118.0);
-                pen.at(x, y, 1.0, |pen| cat::paint(pen, &Look { breed: c, pose: pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }));
+                pen.at(x, y, 1.0, |pen| cat::paint(pen, &Look { breed: c, pose: c.pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }));
                 pen.text(c.vi, bx(x - 65.0, y + 6.0, 130.0, 16.0), "Segoe UI", 10.0, 400, Align::Center, ink(0x444444));
             }
             pen.text(b.vi, bx(8.0, row as f32 * 150.0 + 2.0, 200.0, 16.0), "Segoe UI", 11.0, 700, Align::Left, ink(0x222222));
@@ -592,7 +652,7 @@ pub fn icon(dir: &str) -> Result<()> {
 fn turning(path: &str, breed: usize) -> Result<()> {
     png(path, 1100, 260, 1.0, Some(0xe9e9e9), |pen| {
         let at = |x: f32, y: f32, k: f32, act: Act, face: f32, spin: f32| {
-            pen.at(x, y, k, |pen| cat::paint(pen, &Look { breed: some(breed), pose: pose(act, 0.3, 0.1), t: 0.3, face, spin, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }))
+            pen.at(x, y, k, |pen| cat::paint(pen, &Look { breed: some(breed), pose: some(breed).pose(act, 0.3, 0.1), t: 0.3, face, spin, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }))
         };
         for i in 0..8 {
             at(75.0 + i as f32 * 135.0, 150.0, 1.25, Act::Stand, 1.0, i as f32 * std::f32::consts::TAU / 8.0);
@@ -655,7 +715,7 @@ fn close(path: &str) -> Result<()> {
         }
         for (i, (b, act)) in [(0, Act::Sit), (1, Act::Wave), (3, Act::Stand), (8, Act::Sit), (10, Act::Flat)].into_iter().enumerate() {
             pen.at(130.0 + i as f32 * 235.0, 520.0, 3.0, |pen| {
-                cat::paint(pen, &Look { breed: some(b), pose: pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                cat::paint(pen, &Look { breed: some(b), pose: some(b).pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
             });
         }
     })
@@ -666,7 +726,7 @@ pub fn young(dir: &str) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
     let fed = |pen: &Pen, x: f32, y: f32, k: f32, breed, act: Act, months: f64, wear: Outfit, shape: f32| {
         let (y0, face) = (youth(months), 1.0);
-        let look = Look { breed, pose: pose(act, 0.6, 0.1).aged(y0), t: 0.6, face, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape, mop: 0.0, wear, keep: false };
+        let look = Look { breed, pose: breed.pose(act, 0.6, 0.1).aged(y0), t: 0.6, face, spin: 0.0, shadow: 1.0, behind: act == Act::Peek, shape, mop: 0.0, wear, keep: false };
         pen.at(x, y, k * tall(y0), |pen| cat::paint(pen, &look));
     };
     let cat = |pen: &Pen, x: f32, y: f32, k: f32, breed, act: Act, months: f64, wear: Outfit| fed(pen, x, y, k, breed, act, months, wear, 2.0);
@@ -715,7 +775,7 @@ fn model(path: &str, first: usize) -> Result<()> {
         for (row, b) in (first..BREEDS.len().min(first + 3)).enumerate() {
             let base = 345.0 + row as f32 * 360.0;
             let cat = |x: f32, y: f32, k: f32, act: Act, spin: f32| {
-                pen.at(x, y, k, |pen| cat::paint(pen, &Look { breed: of((b, 0)), pose: pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }));
+                pen.at(x, y, k, |pen| cat::paint(pen, &Look { breed: of((b, 0)), pose: of((b, 0)).pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false }));
             };
             for (i, (act, spin)) in [(Act::Stand, 0.0), (Act::Stand, 0.95), (Act::Stand, -0.56), (Act::Stand, -2.3), (Act::Sit, 0.0), (Act::Sit, -1.0)].into_iter().enumerate() {
                 cat(100.0 + (i % 3) as f32 * 195.0, base - 185.0 + (i / 3) as f32 * 175.0, 1.7, act, spin);
@@ -787,7 +847,7 @@ fn sizes(path: &str) -> Result<()> {
         for (i, (b, act)) in [(0, Act::Sit), (0, Act::Walk), (1, Act::Sit), (3, Act::Stand), (5, Act::Wave), (8, Act::Sit), (10, Act::Stand), (7, Act::Loaf)].into_iter().enumerate() {
             for (y, k) in [(62.0, 0.5), (155.0, 0.75)] {
                 pen.at(40.0 + i as f32 * 80.0, y, k, |pen| {
-                    cat::paint(pen, &Look { breed: some(b), pose: pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
+                    cat::paint(pen, &Look { breed: some(b), pose: some(b).pose(act, 0.3, 0.1), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false })
                 });
             }
         }

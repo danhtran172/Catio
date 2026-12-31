@@ -40,7 +40,7 @@ pub enum Word {
 }
 use Word::*;
 
-pub const WORDS: [Word; 45] = [
+pub const WORDS: [Word; 46] = [
     Noise("Meow!", "Meo!"),
     Noise("Meow?", "Méo?"),
     Noise("Meow~", "Meo~"),
@@ -89,7 +89,33 @@ pub const WORDS: [Word; 45] = [
     Noise("Mrr?", "Mrr?"),
     Picture(Anger),
     Picture(Snow),
+    // Only a rabbit does this, with its hind feet.
+    Noise("Thump thump!", "Thịch thịch!"),
 ];
+/// The same from one that looks like a rabbit: it does not meow. It honks, it squeaks, it sniffs, and when it is happy its teeth click.
+pub fn said(word: usize, hare: bool) -> Word {
+    if !hare {
+        return WORDS[word];
+    }
+    match word {
+        0 => Noise("Honk!", "Ụt!"),
+        1 => Noise("Honk?", "Ụt?"),
+        2 => Noise("Honk~", "Ụt ụt~"),
+        3 => Noise("Oink!", "Ục!"),
+        4 => Noise("Pfff!", "Phì!"),
+        6 => Noise("Sniff sniff", "Khịt khịt"),
+        SING => Noise("Honk honk~", "Ụt ù ụt~"),
+        PURR => Noise("Click click~", "Lách tách~"),
+        CRUNCH => Noise("Munch munch", "Rộp rộp"),
+        MEW => Noise("Squeak!", "Chít!"),
+        MEW_SOFT => Noise("Squeak~", "Chít~"),
+        MRRP => Noise("Honk honk!", "Ụt ụt!"),
+        GRR => Noise("Grunt...", "Gừ..."),
+        MROW => Noise("Eeek!", "Éc!"),
+        MRR => Noise("Sniff?", "Khịt?"),
+        _ => WORDS[word],
+    }
+}
 pub const SING: usize = 11;
 pub const PURR: usize = 18;
 pub const CRUNCH: usize = 19;
@@ -115,6 +141,7 @@ pub const MROW: usize = 41;
 pub const MRR: usize = 42;
 pub const ANGRY: usize = 43;
 pub const COLD: usize = 44;
+pub const THUMP: usize = 45;
 /// What it calls, and how often which.
 pub const CALLS: [(usize, f32); 7] = [(0, 2.0), (1, 1.0), (2, 1.5), (3, 0.6), (MEW, 2.0), (MEW_SOFT, 1.5), (MRRP, 0.8)];
 
@@ -133,12 +160,27 @@ mod tests {
         assert!([Toy::Yarn, Toy::Feather, Toy::Laser, Toy::Mouse].iter().all(|t| WORDS[TOYS + *t as usize] == Picture(Sign::Toy(*t))));
         assert!(WORDS.iter().all(|w| !matches!(w, Noise("", _) | Noise(_, ""))));
     }
+    /// Whatever a cat has a noise for the rabbit has one for too, and the pictures are the same. But nothing that only a cat says.
+    #[test]
+    fn a_rabbit_does_not_meow() {
+        for (i, w) in WORDS.iter().enumerate() {
+            match (said(i, true), w) {
+                (Noise(en, vi), Noise(..)) => {
+                    let all = format!("{en} {vi}").to_lowercase();
+                    assert!(!["me", "mè", "mé", "mrr", "mro", "ngao", "ngoao", "purr", "rừ", "khè", "ek ek"].iter().any(|c| all.contains(c)), "{all}");
+                }
+                (it, w) => assert_eq!(it, *w),
+            }
+            assert_eq!(said(i, false), *w);
+        }
+        assert_eq!(WORDS[THUMP], Noise("Thump thump!", "Thịch thịch!"));
+    }
     /// It is a cat. Nothing but what a cat can say.
     #[test]
     fn it_makes_noises_and_no_words() {
         let noises = [
             "meo", "mèo", "méo", "ngoao", "khè", "khẹc", "rừ", "ek", "o", "i", "a", "meow", "mrrow", "hsss", "purrr", "hhk", "mew", "mrrp", "mrr", "mrow", "ngao", "grrr", "grừ", "achoo", "hắt",
-            "xì", "hic", "híc", "hmph", "hứ", "brrr", "nom", "nhoàm", "yaaawn", "oáp", "aaaah", "aaaa",
+            "xì", "hic", "híc", "hmph", "hứ", "brrr", "nom", "nhoàm", "yaaawn", "oáp", "aaaah", "aaaa", "thump", "thịch",
         ];
         let made = WORDS.iter().filter_map(|w| if let Noise(en, vi) = w { Some([*en, *vi]) } else { None });
         for w in made.flatten().flat_map(|w| w.split_whitespace()) {

@@ -10,7 +10,7 @@ use crate::dress::{self, BARE, DYES};
 use crate::layer::Layer;
 use crate::life::Mood;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
-use crate::pose::{pose, Act};
+use crate::pose::Act;
 use crate::props::{Prop, Props, Seen, Sheets};
 use crate::sheet;
 use crate::tip::Hint;
@@ -1253,7 +1253,7 @@ impl Room {
                     cats.extend(ground(&d).iter().skip(1).map(|g| ((g.0 + g.1) / 2.0, g.2 * ABOVE.cos(), Act::Sit)));
                 }
                 for (x, v, act) in cats {
-                    let look = Look { breed: &BREEDS[0].coats[4], pose: pose(act, 0.3, 0.0), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
+                    let look = Look { breed: &BREEDS[0].coats[4], pose: BREEDS[0].coats[4].pose(act, 0.3, 0.0), t: 0.3, face: 1.0, spin: 0.0, shadow: 1.0, behind: false, shape: 2.0, mop: 0.0, wear: BARE, keep: false };
                     pen.at((x - LEFT) * 2.0, (TOP - v) * 2.0, 1.0, |pen| cat::paint(pen, &look));
                 }
             })?;

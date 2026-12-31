@@ -1,4 +1,6 @@
 //! The breeds, and the coats that each of them comes in. All of them share one skeleton, so each can do everything the others can.
+use crate::pose::{Act, Pose};
+use crate::skits::Gait;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Coat {
@@ -25,6 +27,8 @@ pub enum Coat {
     Cow,
     /// Short waves.
     Curly,
+    /// White in front, with a blaze and white feet; cheeks, ears and all behind the shoulders in another colour.
+    Dutch,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ears {
@@ -35,6 +39,8 @@ pub enum Ears {
     Tufted,
     /// Their tips bend back.
     Curled,
+    /// Those of a rabbit.
+    Long,
 }
 
 /// A cat as it is painted: the shape of its breed in one of the coats of that breed.
@@ -66,6 +72,18 @@ pub struct Fur {
     pub dock: f32,
 }
 impl Fur {
+    /// It is built like a rabbit, and moves like one: see `hare`.
+    pub fn hare(&self) -> bool {
+        self.ears == Ears::Long
+    }
+    /// What its body does `t` seconds into something: see `pose::pose`.
+    pub fn pose(&self, act: Act, t: f32, stride: f32) -> Pose {
+        if self.hare() { crate::hare::pose(act, t, stride) } else { crate::pose::pose(act, t, stride) }
+    }
+    /// How fast it goes, and how long its strides are: see `Gait::speed`.
+    pub fn speed(&self, g: Gait) -> (f32, f32) {
+        if self.hare() { crate::hare::speed(g) } else { g.speed() }
+    }
     /// Darker than anything drawn on it.
     pub fn dark(&self) -> bool {
         self.base >> 16 < 0x34
@@ -116,6 +134,7 @@ const ABYSSINIAN: Fur = Fur { ears: Ears::Large, cheeks: 0.9, body: 0.9, legs: 1
 const DEVON: Fur = Fur { ears: Ears::Large, cheeks: 1.04, body: 0.92, legs: 1.06, tail: 0.7, fluff: 0.25, ..CAT };
 const BOBTAIL: Fur = Fur { body: 0.98, legs: 1.04, dock: 0.3, ..CAT };
 const CURL: Fur = Fur { ears: Ears::Curled, tail: 1.9, fluff: 1.15, ..CAT };
+const RABBIT: Fur = Fur { ears: Ears::Long, cheeks: 0.94, body: 1.04, legs: 0.62, fluff: 0.55, dock: 0.16, ..CAT };
 
 /// A pattern stays, if every cat of this breed has it.
 const fn grey(shape: Fur, coat: Coat) -> Fur {
@@ -123,7 +142,7 @@ const fn grey(shape: Fur, coat: Coat) -> Fur {
     fur(shape, "", "", "", coat, [0xa4a8af, 0x676c75, 0xc6cad0, 0xdcb34a, 0xc4a9ac])
 }
 
-pub static BREEDS: [Breed; 16] = [
+pub static BREEDS: [Breed; 17] = [
     Breed {
         id: "moggy",
         en: "House cat",
@@ -329,6 +348,23 @@ pub static BREEDS: [Breed; 16] = [
             fur(CURL, "red", "Red tabby", "Cam vằn", Coat::Tabby, [0xeea056, 0xc26a2c, 0xffe2bc, 0xd9a52f, 0xf5b9a0]),
             fur(CURL, "white", "White", "Trắng", Coat::Plain, [0xf8f5ef, 0xf8f5ef, 0xffffff, 0x4f9fdc, 0xf6c3b8]),
             fur(CURL, "black", "Black", "Đen", Coat::Plain, [0x17161a, 0x17161a, 0x17161a, 0xe0b03a, 0x2c2a30]),
+        ],
+    },
+    // It lives like a cat, and it likes fish. But it hops, and it makes the noises of a rabbit: see `hare` and `words::said`.
+    Breed {
+        id: "rabbit",
+        en: "Bunny Cat",
+        vi: "Mèo thỏ",
+        plain: grey(RABBIT, Coat::Plain),
+        coats: &[
+            fur(RABBIT, "white", "White", "Trắng", Coat::Plain, [0xf8f5ef, 0xf8f5ef, 0xffffff, 0x6f9fd0, 0xf6bdb6]),
+            fur(RABBIT, "brown", "Wild brown", "Nâu rừng", Coat::Ticked, [0xb08a62, 0x54392a, 0xf6ead6, 0x6b452c, 0xe6b09c]),
+            fur(RABBIT, "dutch", "Black and white", "Khoang đen", Coat::Dutch, [0xfaf7f1, 0x3a363c, 0xffffff, 0x8a5a38, 0x9a767c]),
+            fur(RABBIT, "caramel", "Caramel and white", "Khoang nâu", Coat::Dutch, [0xfaf7f1, 0xb9794a, 0xffffff, 0x6b452c, 0xe9b09a]),
+            fur(RABBIT, "cream", "Cream", "Kem", Coat::Ticked, [0xf0cd9a, 0xc08a50, 0xfff4e0, 0x7a4a2c, 0xf5bda6]),
+            fur(RABBIT, "grey", "Grey", "Xám tro", Coat::Plain, [0x8b9099, 0x8b9099, 0xa2a7af, 0x5a4538, 0xc9a9ae]),
+            fur(RABBIT, "himalayan", "Himalayan", "Himalaya", Coat::Points, [0xf7f2ea, 0x4e3c36, 0xf7f2ea, 0x8e4a4e, 0x8a665c]),
+            fur(RABBIT, "black", "Black", "Đen", Coat::Plain, [0x1c1a1e, 0x1c1a1e, 0x1c1a1e, 0x9a6a3c, 0x4a3a40]),
         ],
     },
 ];

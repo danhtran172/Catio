@@ -10,7 +10,7 @@ use crate::glyphs::{self, Glyph};
 use crate::mind::Nature;
 use crate::paw;
 use crate::pen::{bx, hull, ink, Align, Box2, Ink, Pen, P};
-use crate::pose::{pose, Act};
+use crate::pose::Act;
 use crate::room::{Colours, FONT, YARN};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +162,7 @@ impl Facts {
             sleepy: (now.sleepy * 100.0).round().clamp(0.0, 100.0) as u32,
             asleep: now.asleep,
             says: if asks {
-                format!("{} {}", t("Meow! Needs", "Meo! Cần"), needs.join(", "))
+                format!("{} {}", if f.hare() { t("Honk! Needs", "Ụt! Cần") } else { t("Meow! Needs", "Meo! Cần") }, needs.join(", "))
             } else if !now.cfg.care {
                 t("Nobody has to look after it", "Đang tắt chế độ nuôi").into()
             } else if now.asleep {
@@ -170,7 +170,7 @@ impl Facts {
             } else if now.drowsy {
                 t("Yaaawn, sleepy", "Oáp, buồn ngủ rồi").into()
             } else {
-                t("Purr, needs nothing", "Gừ gừ, không cần gì").into()
+                if f.hare() { t("Click click, needs nothing", "Lách tách, không cần gì") } else { t("Purr, needs nothing", "Gừ gừ, không cần gì") }.into()
             },
             asks,
             level: large(now.level.name(vi)),
@@ -267,7 +267,7 @@ pub fn ears(pen: &Pen, c: &Colours, who: Who) {
     let f = of(who);
     // One for each side, as they are on the cat.
     let coat = match f.coat {
-        Coat::Points | Coat::Mitted | Coat::Van => [f.mark; 2],
+        Coat::Points | Coat::Mitted | Coat::Van | Coat::Dutch => [f.mark; 2],
         Coat::Calico => [f.mark, f.light],
         Coat::Tortie | Coat::Cow => [f.mark, f.base],
         _ => [f.base; 2],
@@ -295,6 +295,11 @@ pub fn ears(pen: &Pen, c: &Colours, who: Who) {
                 all.iter().for_each(|p| pen.edge(p, 2.0, ink(c.line)));
                 all.iter().for_each(|p| pen.fill(p, ink(fur)));
                 pen.fill(&part(&[(-13.0, -9.0, 3.0), (16.0, -9.0, 4.0), (12.0, 10.0, 3.0)]), ink(f.ear));
+            }
+            Ears::Long => {
+                // As much of them as there is room for.
+                show(&part(&[(-7.0, -10.0, 6.0), (9.0, -10.0, 6.0), (11.0, 12.0, 8.5), (12.0, 23.5, 5.5)]), fur);
+                pen.fill(&part(&[(-1.0, -9.0, 3.0), (7.0, -9.0, 3.0), (11.0, 12.0, 4.2), (12.0, 21.0, 2.4)]), ink(f.ear));
             }
             _ => {
                 let high = if f.ears == Ears::Large { 27.0 } else { 23.0 };
@@ -340,7 +345,7 @@ fn sits(pen: &Pen, who: Who, p: &Photo, young: f32, spin: f32, x: f32, y: f32, s
     let faces_you = matches!(p.act, Act::Sit | Act::Beg | Act::Wave | Act::Proud | Act::Yawn);
     let look = Look {
         breed: of(who),
-        pose: pose(p.act, 0.4, 0.4).aged(young),
+        pose: of(who).pose(p.act, 0.4, 0.4).aged(young),
         t: 0.4,
         face: if faces_you { 0.0 } else { 1.0 },
         spin,

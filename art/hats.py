@@ -1,6 +1,7 @@
-"""Fifteen things for the head of the cat. Run it like `wear.py`. Some are made round the middle of the head, and those with a brim lie on top of it,
+"""Seventeen things for the head of the cat. Run it like `wear.py`. Some are made round the middle of the head, and those with a brim lie on top of it,
 where y is 0: see `HATS` in `src/dress.rs`, which also has their colours."""
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -475,4 +476,96 @@ def nonla():
     return [o for o in parts], dict(voxel=0.42, reach=2.4, floor=0.3, inks=True)
 
 
-run(dict(crown=crown, wizard=wizard, santa=santa, party=party, chef=chef, cowboy=cowboy, cap=cap, beret=beret, tophat=tophat, viking=viking, frog=frog, pirate=pirate, flowers=flowers, headphones=headphones, nonla=nonla), {})
+
+def cowled(lip, far, high, wide, fall, crease, roll, seam, bow):
+    """A hood that is up, made round the middle of the head, and years on the road have left their mark on its edge. `lip` says how far forward it comes
+    at an angle from the top, `far` how far round it goes, `fall` how much further out it is on the shoulders, `crease` how sharp it is folded down its
+    middle, `roll` how thick its edge is, and `bow` how much it comes down over the forehead."""
+    noise.seed_set(5)
+    nu, nv = 200, 380
+    worn = lambda a: 0.50 * noise.noise(V(a * 13.0, 0.0, 3.0)) + 0.36 * noise.noise(V(a * 31.0, 5.0, 0.0))
+
+    def at(a, t, inner):
+        front = lip(abs(a)) + worn(a) * (1 - t)
+        x = front + (-2 - front) * t * 2 if t < 0.5 else -2 - 15.8 * math.sin((t - 0.5) * math.pi)
+        k = 1 - (0.00042 + bow * math.exp(-(a / 0.6) ** 2)) * (x + 2) ** 2 if x > -2 else math.sqrt(max(0.0, 1 - ((x + 2) / 15.8) ** 2)) ** 0.9
+        back = smoothstep(2, -8, x)
+        r = crease * math.exp(-abs(a) / 0.13) * smoothstep(-6, 12, x)
+        # It hangs in folds behind.
+        r += (0.50 * math.sin(4 * a + 0.22 * x) + 0.42 * math.sin(7 * abs(a) - 0.30 * x)) * back * k
+        r += 1.5 * math.exp(-((x + 12) / 4) ** 2) * max(0.0, math.cos(a)) ** 2
+        r += roll * math.exp(-((x - front + 1.6) / 1.5) ** 2)
+        r -= 1.15 if inner else 0.0
+        c, s = math.cos(a), math.sin(a)
+        # Below the cheeks it falls on the shoulders.
+        low = smoothstep(1.5, far, abs(a)) * smoothstep(-19, -9, x)
+        y, z = c * max(0.0, (high if c > 0 else 15.6 + fall[0] * low) * k + r), s * max(0.0, (wide + fall[1] * low) * k + r)
+        return V(x + (1.15 * smoothstep(-8, -17, x) if inner else 0.0), y, z)
+
+    def f(u, v):
+        t = u * 2 if u <= 0.5 else 2 - u * 2
+        # Behind the neck it is closed.
+        return at((v * 2 - 1) * (far + (3.17 - far) * smoothstep(0.30, 0.62, t)), t, u > 0.5)
+    # Its points come in this order: once round the cloth, and then on along the edge.
+    order = iter([2 if nu * 0.5 < i < nu * 0.97 else 0 for _ in range(nv + 1) for i in range(nu)])
+    parts = [ink(sheet("hood", f, nu, nv, (True, False), True), lambda p: next(order))]
+    # Sewn over all along the edge.
+    out = lambda p: V(0, p.y, p.z).normalized()
+    for i in range(90):
+        a = (i / 89 * 2 - 1) * (far - 0.12)
+        p, q = at(a, seam, False), at(a + 0.030, seam, False)
+        parts.append(ink(rope("stitch", [p + out(p) * 0.05, (p + q) / 2 + out(p) * 0.1, q + out(q) * 0.05], 0.17, 8), 1))
+    # And here and there a thread has come loose.
+    rnd = random.Random(8)
+    for i in range(13):
+        a = (i + rnd.uniform(0.1, 0.9)) / 13 * 2 * far - far
+        p, q = at(a, 0.0, False), at(a, 0.04, False)
+        way, long = ((p - q).normalized() + V(0, -0.9, 0) + V(0, 0, rnd.uniform(-0.5, 0.5))).normalized(), rnd.choice((0.7, 0.9, 1.1, 1.5))
+        root = p - out(p) * 0.5 - (p - q).normalized() * 0.4
+        parts.append(ink(rope("thread", [root, root + way * long * 0.6, root + way * long + V(0, -0.25 * long, 0)], [0.34, 0.31, 0.2], 8), 0))
+    return parts
+
+
+HOOD = dict(voxel=0.38, reach=3.2, floor=0.12, margin=0.6, inks=True)
+
+
+def peaked():
+    # Down to a point over the forehead, like the beak of an eagle.
+    lip = lambda a: 15.6 + 11.4 * max(0.0, 1 - a / 0.95) ** 1.35 - 7.0 * smoothstep(0.7, 1.45, a) - 9.0 * smoothstep(1.45, 2.72, a)
+    return cowled(lip, 2.72, 16.6, 17.8, (5.0, 7.0), 0.9, 0.0, 0.07, 0.00036), HOOD
+
+
+def deep():
+    # Round and heavy, the face far back in it, and held on the shoulders by two discs of gold.
+    lip = lambda a: 21.0 - 10.4 * smoothstep(0.35, 1.5, a) - 6.6 * smoothstep(1.7, 2.86, a)
+    return cowled(lip, 2.86, 17.8, 18.6, (6.0, 6.5), 0.0, 0.8, 0.13, 0.00016), HOOD
+
+
+def disc():
+    # It holds a hood on the shoulder: gold, hammered, with a rim.
+    prof = [(0, 0.95), (0.9, 0.85), (1.35, 0.45), (1.75, 0.45), (2.1, 0.85), (2.5, 0.75), (2.7, 0.2), (2.6, -0.5), (0, -0.5)]
+    dent = lambda a, r, y, v: (r, y + 0.10 * math.sin(a * 8) * smoothstep(0.4, 1.2, r) * smoothstep(0.0, 0.5, y))
+    return [ink(put(lathe("disc", prof, 80, 50, dent), (0, 0, 0), [("z", -math.pi / 2)]), 3)], dict(voxel=0.18, reach=1.0, floor=0.25, margin=0.6, inks=True)
+
+
+def fringe():
+    # A stretch of a hem that has seen better days: it goes on without a seam, and threads hang out of it.
+    noise.seed_set(11)
+    long = 5.6
+
+    def hem(u, v):
+        b = u * TAU
+        low = -0.75 + 0.55 * noise.noise(V(math.cos(v * TAU) * 1.7, math.sin(v * TAU) * 1.7, 0))
+        q, w = 0.5 + 0.5 * se(math.sin(b), 0.6), se(math.cos(b), 0.7)
+        return V(w * (0.34 + 0.12 * q) + 0.10 * math.sin(v * TAU * 2), low + (0.95 - low) * q, (v - 0.5) * long)
+    parts = [ink(sheet("hem", hem, 40, 100, (True, False), True), 0)]
+    rnd = random.Random(4)
+    for i in range(9):
+        z = max(-long / 2 + 0.4, min(long / 2 - 0.4, (i + 0.5 + rnd.uniform(-0.25, 0.25)) / 9 * long - long / 2))
+        far, lean = rnd.choice((0.9, 1.1, 1.3, 1.6, 2.1)), rnd.uniform(-0.35, 0.35)
+        pts = [V(0.05, -0.3, z), V(0.12, -0.6 - far * 0.5, z + lean * 0.4), V(0.0, -0.6 - far, z + lean)]
+        parts.append(ink(rope("thread", pts, [0.30, 0.27, 0.17], 8), 1 if i % 3 == 1 else 0))
+    return parts, dict(voxel=0.17, reach=1.0, floor=0.2, margin=0.6, inks=True)
+
+
+run(dict(crown=crown, wizard=wizard, santa=santa, party=party, chef=chef, cowboy=cowboy, cap=cap, beret=beret, tophat=tophat, viking=viking, frog=frog, pirate=pirate, flowers=flowers, headphones=headphones, nonla=nonla, peaked=peaked, deep=deep, disc=disc, fringe=fringe), {})
