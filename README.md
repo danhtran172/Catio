@@ -7,7 +7,7 @@ and jumps from island to island. It runs by itself, on the plain taskbar, or as 
 
 | Do | What happens |
 | --- | --- |
-| Stroke it with the pointer | It purrs, and then shows you what it thinks of you. After a good while it has had enough. Its belly may be a trap |
+| Stroke it with the pointer | It stays as it is, lying, sitting or asleep, and purrs. Then it goes on, or shows you what it thinks of you. After a good while it has had enough. Its belly may be a trap |
 | Stroke it from the tail to the head | Its fur stands on end, and has to be put in order again. Rub it very quickly and it crackles |
 | Turn the wheel over it | You brush it, until it shines |
 | Hold the pointer still at its nose | It sniffs your finger |
@@ -65,7 +65,7 @@ The icon beside the *i* opens its photos, on a card of their own, six to a page 
 A slim row there tells it what to do: go home, nap, deep sleep, or one of its expressions. The same four are the *Actions* on the first side.
 
 - The **fridge** opens on a card. Choose, and the bowl is in your hand: the next click puts it down, and the cat comes.
-  A bowl on the bar is gone after 30 seconds, whether the cat takes any or not, and what was in it with it. Only while the cat has been called away from it the time stands still. What is still in your hand goes back into the fridge.
+  If the cat is busy, it finishes what it is about and then comes to eat: the bowl waits for that, for up to five minutes. If it does not want any, it shows you a crossed-out fish at once, even in its sleep. A bowl that nobody waits for is gone after 30 seconds. What the cat has not touched goes back into the fridge, and so does what is still in your hand.
   The fridge holds 10 portions, enough for about five hours. Neither it nor the stove stands on the bar: there is only the card.
 - **Cook** at the **stove**. Every food has a little game of its own, about ten seconds long, and all six have one button that says what it does: click it, or press the space bar, at the right moment.
   Kibble: pour while the bag is in the green. Kibble with fish: take the food from the belt and leave the cucumbers. Chicken pâté: cut while the blade is in the green.
@@ -129,13 +129,14 @@ It does not speak. It cries, or a picture stands over its head, but never both i
 *Toys*, on the card of the cat, opens a card just like that. Take one out
 and the card makes room for the game; click it there again and it goes back. It works the same with and without the playroom.
 
-A minute after it came out, or after you let go of it, a toy goes back by itself.
+A minute after it came out, or after you let go of it, a toy goes back by itself. The feather wand and the laser go after 15 seconds already when you do not play with them.
+One click on a toy puts it away at once, like the comb.
 
 - **Yarn, dried fish**: drag and throw them.
 - **Toy mouse**: throw it, too. It has a spring and no sense: it dashes, zigzags, whirls, hops and jams, and dodges when the cat comes.
   Most swipes miss, and when the cat has it, it soon slips out between its paws. After half a minute the spring runs down.
   Pick it up and it is wound again.
-- **Feather wand, laser**: they follow the pointer. A click on it in the toy box ends that, and in the playroom a click or Esc.
+- **Feather wand, laser**: they follow the pointer. A click anywhere or the right button ends that, and in the playroom Esc as well.
 - **Cucumber**: it lies behind the cat all of a sudden. Wait until it turns round. After a few leaps it finds out that this is
   only a vegetable. Drag it near and it begins again.
 

@@ -1,10 +1,10 @@
-//! What you feed it with: a bowl stands on the bar for half a minute, and what you have just taken sticks to your hand until you put it down somewhere.
+//! What you feed it with: a bowl stands on the bar for half a minute, or until the cat has time for it, and what you have just taken sticks to your hand until you put it down somewhere.
 //! What there is in the fridge, and what can be cooked, is on the card of the cat (`card`).
 use crate::clock::DISH_STAYS;
 use crate::goods::{self, Good};
 use crate::layer::Layer;
 use crate::life::{Dish, Fill};
-use crate::pantry::{Goes, Pantry};
+use crate::pantry::{Food, Goes, Pantry};
 use crate::pen::{Ink, Studio};
 use crate::world::World;
 use std::rc::Rc;
@@ -195,9 +195,12 @@ impl Kitchen {
         (n, what != Held::Comb && age > WAITS)
     }
 
-    /// Lines for the file. What is still in the hand goes back into the fridge. What was put down is gone.
-    pub fn write(&self) -> String {
+    /// Lines for the file. What is still in the hand goes back into the fridge, and so does `out`, which stands there and nobody has touched.
+    pub fn write(&self, out: Option<Food>) -> String {
         let mut p = self.pantry.clone();
+        if let Some(f) = out {
+            p.put(f, 1);
+        }
         if let Some(Held::Bowl(Fill::Food(f))) = self.held() {
             p.put(f, 1);
         }
@@ -214,7 +217,6 @@ impl Kitchen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pantry::Food;
 
     fn kitchen() -> Kitchen {
         // Any class of Windows will do: nothing is shown here.
@@ -227,7 +229,7 @@ mod tests {
         a.goes.take(Food::Salmon);
         let mut b = kitchen();
         // An older one has also written where the fridge and the stove stood.
-        b.read(&(a.write() + "fridge at = 0.5\nstove at = 0.25\n"));
+        b.read(&(a.write(None) + "fridge at = 0.5\nstove at = 0.25\n"));
         assert_eq!((&a.pantry, &a.goes), (&b.pantry, &b.goes));
         assert_eq!(b.goes.left(Food::Salmon), 0);
     }
@@ -238,20 +240,22 @@ mod tests {
         k.grasp(Held::Bowl(Fill::Food(Food::Kibble)), (0.0, 0.0));
         // The program ends with a bowl in the hand.
         let mut next = kitchen();
-        next.read(&k.write());
+        next.read(&k.write(None));
         assert_eq!(next.pantry.has(Food::Kibble), 3);
         // Something else in the hand instead.
         assert!(k.pantry.take(Food::Kibble));
         k.grasp(Held::Bowl(Fill::Food(Food::Kibble)), (0.0, 0.0));
         k.grasp(Held::Comb, (0.0, 0.0));
         assert_eq!(k.pantry.has(Food::Kibble), 3);
-        // Down on the bar it is used up, whoever eats it.
+        // Down on the bar it is used up, unless nobody has touched it.
         assert!(k.pantry.take(Food::Kibble));
         k.grasp(Held::Bowl(Fill::Food(Food::Kibble)), (0.0, 0.0));
         let w = World { left: 0.0, right: 1920.0, top: 0.0, floor: 1020.0, base: 1080.0, bottom: 1080.0, islands: vec![], k: 1.0, covered: true, den: None, nest: None, icons: vec![] };
         assert_eq!(k.put((500.0, 900.0), &w, 1.0), Some((Fill::Food(Food::Kibble), 500.0)));
-        next.read(&k.write());
+        next.read(&k.write(None));
         assert_eq!((k.pantry.has(Food::Kibble), next.pantry.has(Food::Kibble)), (2, 2));
+        next.read(&k.write(Some(Food::Kibble)));
+        assert_eq!((k.pantry.has(Food::Kibble), next.pantry.has(Food::Kibble)), (2, 3));
     }
     /// There is always enough of it, so none of it is kept for later.
     #[test]
@@ -262,7 +266,7 @@ mod tests {
             assert!(k.pantry.take(f));
             k.grasp(Held::Bowl(Fill::Food(f)), (0.0, 0.0));
             let mut next = kitchen();
-            next.read(&k.write());
+            next.read(&k.write(Some(f)));
             k.release();
             assert_eq!((&k.pantry, &next.pantry), (&had, &had));
         }

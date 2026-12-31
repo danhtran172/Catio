@@ -23,13 +23,23 @@ pub struct Dish {
     bare: f32,
     /// The cat has not looked at it yet.
     fresh: bool,
+    /// For how long it has waited for a cat that wants it and is still busy, and whether the cat has shown that it does not want it.
+    kept: f32,
+    told: bool,
 }
 impl Dish {
     pub fn new(fill: Fill, x: f32) -> Dish {
-        Dish { fill, x, left: 1.0, age: 0.0, bare: 0.0, fresh: true }
+        Dish { fill, x, left: 1.0, age: 0.0, bare: 0.0, fresh: true, kept: 0.0, told: false }
     }
     pub fn empty(&self) -> bool {
         self.left < 0.03
+    }
+    /// Nobody has had any of it: this can go back into the fridge.
+    pub fn untouched(&self) -> Option<Food> {
+        match self.fill {
+            Fill::Food(f) if self.left > 0.97 => Some(f),
+            _ => None,
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +59,8 @@ struct Kept {
 }
 #[derive(Clone, Debug)]
 pub struct Care {
+    /// What it has not touched. Whoever keeps the fridge takes this.
+    pub back: Vec<Food>,
     /// You do not look after it: here is what waits meanwhile.
     kept: Option<Box<Kept>>,
     /// What it is after.
@@ -91,12 +103,14 @@ pub struct Care {
 }
 impl Default for Care {
     fn default() -> Care {
-        Care { kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, later: [None; 2], refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
+        Care { back: vec![], kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, later: [None; 2], refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
     }
 }
 
 /// Below this it is not interested in a bowl it did not ask for.
 const PECKISH: f32 = 0.12;
+/// So hungry it gets up for a bowl it smells in its sleep.
+const STIRS: f32 = 0.5;
 /// Less hungry than that it lies down after a meal.
 const SNACK: f32 = 0.35;
 /// So far from the middle of a bowl it stands: its head hides a part of it, but not what is in it.
@@ -170,8 +184,7 @@ impl Cat {
         c.kept = Some(Box::new(Kept { needs, mind: self.mind.clone() }));
         // Is it outside right now? Then it comes back with nothing.
         (c.due, c.laid, c.asking, c.vain, c.refuses, c.shows) = (None, None, None, 0, None, 0.0);
-        self.dishes = [None; 2];
-        self.care.later = [None; 2];
+        (0..2).for_each(|i| self.clear(i));
     }
     pub fn spared(&self) -> bool {
         self.care.kept.is_some()
@@ -324,13 +337,50 @@ impl Cat {
             self.temper.tire(dt / 75.0 * 0.4 * (self.needs.shape - 2.0));
         }
     }
-    /// Whatever the cat does, asleep or not, a bowl does not stay for long.
+    /// Nobody can see it: a bowl does not stay for long, whatever the cat does, and neither does a toy.
     pub fn ages(&mut self, dt: f32) {
+        self.lies(dt);
+        self.stands(dt, false);
+    }
+    /// It would take some of this: it is not full, does not sleep too well, and is not tired of it.
+    fn takes(&self, i: usize) -> bool {
+        let up = self.awake() || self.shows || i == 1 || self.needs.hunger() >= STIRS;
+        up && !self.lulled && self.dishes[i].is_some_and(|d| !self.full_for(d.fill))
+    }
+    fn full_for(&self, fill: Fill) -> bool {
+        match fill {
+            Fill::Food(f) => self.appetite(f) < PECKISH,
+            Fill::Water => self.needs.thirst() < PECKISH,
+        }
+    }
+    /// It does not want what stands there, and shows that at once, whatever else it is about. Otherwise nobody knows why it does not come.
+    pub(super) fn declines(&mut self) {
+        if self.leaving || self.outside() {
+            return;
+        }
         for i in 0..2 {
+            let word = [words::NO_MORE, words::NO_WATER][i];
+            let idle = self.care.at != Some(i) && !self.takes(i);
+            let Some(d) = self.dishes[i].as_mut().filter(|d| idle && !d.told && !d.empty() && d.age > 0.5) else { continue };
+            if self.says.is_some_and(|s| s.0 == word && s.1 > 1.0) {
+                d.told = true;
+            } else if self.says.is_none() {
+                self.says = Some((word, 0.0));
+            }
+        }
+    }
+    /// So does one that it can see, unless it wants that and is only busy. It comes as soon as it is done.
+    pub(super) fn stands(&mut self, dt: f32, here: bool) {
+        for i in 0..2 {
+            let new = self.dishes[i].is_some_and(|d| d.fresh);
             // A meal that has to wait for a moment is still there after that. Asleep it does not come back so soon.
-            let waits = self.care.later[i].is_some() && self.awake() && !self.lulled;
+            let waits = here && !self.leaving && self.takes(i) && (new || self.care.later[i].is_some() && self.awake());
             let Some(d) = &mut self.dishes[i] else { continue };
-            d.age += if waits { 0.0 } else { dt };
+            if waits && d.kept < DISH_WAITS {
+                d.kept += dt;
+            } else {
+                d.age += dt;
+            }
             d.bare = if d.empty() { d.bare + dt } else { 0.0 };
             if d.age < DISH_STAYS && d.bare < BARE {
                 continue;
@@ -363,9 +413,9 @@ impl Cat {
         }
         self.care.think = self.care.think.min(0.25);
     }
-    /// The bowl is gone, with whatever was in it.
+    /// The bowl is gone. What nobody has touched is kept.
     pub fn clear(&mut self, i: usize) {
-        self.dishes[i] = None;
+        self.care.back.extend(self.dishes[i].take().and_then(|d| d.untouched()));
         self.care.later[i] = None;
         if self.care.at.take_if(|a| *a == i).is_some() {
             self.trip = None;
@@ -431,7 +481,7 @@ impl Cat {
         for i in 0..2 {
             let Some(d) = self.dishes[i].as_mut().filter(|d| d.fresh && !d.empty()) else { continue };
             // Asleep it does not see it. It has a nose, though.
-            if asleep && self.needs.hunger() < 0.5 && i == 0 {
+            if asleep && self.needs.hunger() < STIRS && i == 0 {
                 continue;
             }
             d.fresh = false;
@@ -482,10 +532,7 @@ impl Cat {
     fn fetch(&mut self, i: usize, new: bool, h: &Habits) -> bool {
         let again = self.care.later[i].take();
         let Some(d) = self.dishes[i].filter(|d| !d.empty()) else { return false };
-        let full = match d.fill {
-            Fill::Food(f) => self.appetite(f) < PECKISH,
-            Fill::Water => self.needs.thirst() < PECKISH,
-        };
+        let full = self.full_for(d.fill);
         if full && !new {
             return false;
         }
@@ -558,7 +605,10 @@ impl Cat {
     }
     /// That was what it had from this bowl.
     fn dined(&mut self, i: usize) {
-        let Some((fill, all)) = self.dishes[i].map(|d| (d.fill, d.empty())) else { return };
+        let Some(d) = &mut self.dishes[i] else { return };
+        // If it leaves some, that is because it has had enough. It shows that below.
+        d.told = true;
+        let (fill, all) = (d.fill, d.empty());
         (self.care.at, self.care.vain, self.care.asking, self.left) = (None, 0, None, 0.0);
         self.care.asks = self.care.asks.max(60.0);
         self.mind.joy(0.8 * self.care.had.min(1.0));
@@ -837,7 +887,7 @@ impl Cat {
             return false;
         }
         let could = matches!(
-            self.act,
+            self.under(),
             Act::Sit
                 | Act::Stand
                 | Act::Purr
@@ -860,7 +910,9 @@ impl Cat {
             return false;
         }
         let (dx, dy) = ((s.pointer.0 - self.x) / h.s, (s.pointer.1 - self.y) / h.s + 45.0);
-        self.care.you > 0.0 || self.act == Act::Purr || s.idle < 6.0 && dx.hypot(dy) < 110.0
+        // One that lies there does not get up and turn round only because a hand comes, nor below it.
+        let lies = self.under() == Act::Loaf;
+        self.care.you > 0.0 || !lies && (self.act == Act::Purr || s.idle < 6.0 && dx.hypot(dy) < 110.0)
     }
     /// The toy is gone, right before it had it.
     pub(super) fn foiled(&mut self, dt: f32, h: &Habits, s: &Sense) {
@@ -1134,7 +1186,7 @@ mod tests {
         // The rest does not stay either.
         assert!(until(&mut c, &w, &HERE, DISH_STAYS, |c| c.dishes[0].is_none()).is_some());
     }
-    /// Food or water, used or not, seen or not: half a minute, and it is gone.
+    /// Food or water, used or not: half a minute, and it is gone.
     #[test]
     fn a_bowl_stays_for_half_a_minute() {
         for (i, fill) in [Fill::Food(Food::Kibble), Fill::Water].into_iter().enumerate() {
@@ -1146,6 +1198,7 @@ mod tests {
                 // So far away that it cannot be there in time.
                 c.serve(fill, w.right - 40.0);
                 c.care.think = 1e9;
+                c.dishes[i].as_mut().unwrap().fresh = false;
                 let gone = until(&mut c, &w, &HERE, 60.0, |c| c.dishes[i].is_none()).unwrap();
                 assert!((gone - DISH_STAYS).abs() < 0.1, "{gone}");
             }
@@ -1167,6 +1220,131 @@ mod tests {
         assert!(until(&mut c, &w, &HERE, 5.0, |c| c.care.at.is_some() && c.trip.is_some()).is_some());
         c.dishes[0].as_mut().unwrap().age = DISH_STAYS;
         assert_eq!(until(&mut c, &w, &HERE, 20.0, |c| c.act == Act::Eat), None);
+    }
+    /// What it can be about when you put a bowl down.
+    fn busy(c: &mut Cat, w: &World, how: usize) -> &'static str {
+        let what = ["asked", "asked to lie", "asked to sleep", "a toy", "an errand", "in the hand", "poked", "nothing"][how];
+        match how {
+            0 => c.perform(Act::Dance, w),
+            1 => c.perform(Act::Loaf, w),
+            2 => c.perform(Act::Upside, w),
+            3 => c.toss(Toy::Yarn, w, &H),
+            4 => {
+                c.care.due = Some(3);
+                c.goes_out();
+            }
+            5 => c.grab(),
+            6 => (0..4).for_each(|_| c.poke()),
+            _ => {}
+        }
+        until(c, w, &HERE, 1.0, |_| false);
+        if how == 5 {
+            c.let_go(w, &H);
+        }
+        what
+    }
+    /// It does what it is about, and then it eats. The bowl waits for that, however long it takes.
+    #[test]
+    fn it_eats_as_soon_as_it_is_done() {
+        for seed in 1..7 {
+            for how in 0..8 {
+                for full in [0.2, 0.7] {
+                    let (mut c, w) = cat(seed);
+                    c.needs.full = full;
+                    let what = busy(&mut c, &w, how);
+                    bowl(&mut c, &w, Food::Kibble);
+                    let mut early = false;
+                    let ate = until(&mut c, &w, &HERE, 150.0, |c| {
+                        early |= c.shows && c.care.at.is_some();
+                        c.care.had > 0.1
+                    });
+                    assert!(ate.is_some() && !early, "{seed} {what} {full}: {:?} {:?}", c.act, c.dishes);
+                }
+            }
+        }
+    }
+    /// It wants none, whatever it is about, and even asleep: one sees that at once, and long enough.
+    #[test]
+    fn it_always_shows_that_it_wants_none() {
+        for seed in 1..7 {
+            for how in 0..10 {
+                for (i, fill) in [Fill::Food(Food::Kibble), Fill::Water].into_iter().enumerate() {
+                    let (mut c, w) = cat(seed);
+                    (c.needs.full, c.needs.wet) = (1.3, 1.0);
+                    let what = match how {
+                        8 => {
+                            c.mind.sleepy = 0.7;
+                            c.act(Act::Sleep, 60.0);
+                            "asleep"
+                        }
+                        9 => {
+                            c.lull();
+                            until(&mut c, &w, &HERE, 5.0, |_| false);
+                            "deep asleep"
+                        }
+                        _ => busy(&mut c, &w, how),
+                    };
+                    c.serve(fill, (w.left + w.right) / 2.0);
+                    let word = [words::NO_MORE, words::NO_WATER][i];
+                    // From outside nobody can see it.
+                    let far = if how == 4 { 25.0 } else { 6.0 };
+                    let seen = until(&mut c, &w, &HERE, far, |c| !c.outside() && c.says.is_some_and(|s| s.0 == word && s.1 > 1.0));
+                    assert!(seen.is_some(), "{seed} {what} {fill:?}: {:?} {:?}", c.act, c.says);
+                }
+            }
+        }
+        // One that does want it says nothing of that kind, before or after.
+        for seed in 1..7 {
+            let (mut c, w) = cat(seed);
+            c.needs.full = 0.9;
+            c.serve(Fill::Food(Food::Pate), (w.left + w.right) / 2.0);
+            assert_eq!(until(&mut c, &w, &HERE, 40.0, |c| c.says.is_some_and(|s| s.0 == words::NO_MORE)), None, "{seed}");
+            assert!(c.care.back.is_empty());
+        }
+    }
+    /// What it has not touched is not lost, and what it has had a bite of is.
+    #[test]
+    fn what_nobody_touched_goes_back() {
+        let (mut c, w) = cat(3);
+        c.needs.full = 1.6;
+        bowl(&mut c, &w, Food::Kibble);
+        c.serve(Fill::Water, w.left + 300.0);
+        c.needs.wet = 1.0;
+        let gone = until(&mut c, &w, &HERE, 60.0, |c| c.dishes == [None; 2]);
+        assert!(gone.is_some_and(|t| t < DISH_STAYS + 1.0) && c.care.back == [Food::Kibble], "{gone:?} {:?}", c.care.back);
+        // Out of sight, too, and even if it is hungry.
+        c.care.back.clear();
+        c.needs.full = 0.1;
+        bowl(&mut c, &w, Food::Tuna);
+        c.ages(DISH_STAYS);
+        assert!(c.dishes[0].is_none() && c.care.back == [Food::Tuna]);
+        // Another one instead, or you do not look after it any more.
+        bowl(&mut c, &w, Food::Mix);
+        c.clear(0);
+        bowl(&mut c, &w, Food::Pate);
+        c.spare(true);
+        assert_eq!(c.care.back, [Food::Tuna, Food::Mix, Food::Pate]);
+        let (mut c, w) = cat(3);
+        c.needs.full = 0.2;
+        bowl(&mut c, &w, Food::Kibble);
+        assert!(until(&mut c, &w, &HERE, 30.0, |c| c.care.had > 0.1).is_some());
+        c.clear(0);
+        assert!(c.care.back.is_empty());
+    }
+    /// Something keeps it from coming for ever. Then the bowl does not stay for ever.
+    #[test]
+    fn a_bowl_does_not_wait_for_ever() {
+        let (mut c, w) = cat(3);
+        c.needs.full = 0.3;
+        bowl(&mut c, &w, Food::Kibble);
+        let mut gone = 0.0;
+        while c.dishes[0].is_some() && gone < 900.0 {
+            // What you asked it for never comes to an end.
+            (c.shows, c.left) = (true, 9.0);
+            until(&mut c, &w, &HERE, 1.0, |_| false);
+            gone += 1.0;
+        }
+        assert!((gone - DISH_WAITS - DISH_STAYS).abs() < 2.0 && c.care.back == [Food::Kibble], "{gone}");
     }
     /// With nothing in its belly it stays here. For coins it goes, and is soon back.
     #[test]

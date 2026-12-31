@@ -90,8 +90,6 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     /// The window of the room, and what it stays directly below.
     static ROOM_IS: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
-    /// The window of a toy on the end of your hand: clicks go through it.
-    static GHOST: Cell<isize> = const { Cell::new(0) };
 }
 fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| q.push_back(e));
@@ -148,7 +146,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_KEYDOWN if room => push(Ev::Key(w.0 as u16)),
             WM_CHAR if room => push(Ev::Letter(w.0 as u16)),
             WM_CLOSE if room => push(Ev::Key(VK_ESCAPE.0)),
-            WM_NCHITTEST if GHOST.get() == h.0 as isize => return LRESULT(HTTRANSPARENT as isize),
             WM_WINDOWPOSCHANGING if ROOM_IS.get().0 == h.0 as isize && ROOM_IS.get().1 != 0 => {
                 // The bar and the cat stay in front of the room, whatever is clicked.
                 let to = &mut *(l.0 as *mut WINDOWPOS);
@@ -199,11 +196,17 @@ enum Grab {
     /// Pressed there, not yet moved. With Alt it is a lullaby.
     Cat(i32, i32, bool),
     Carry,
-    Ball,
+    /// Where and when it was taken, and whether it went anywhere since. If not, that was a click.
+    Ball { from: (i32, i32), at: Instant, moved: bool },
     Paw,
     /// The bar at the side of the expressions.
     Bar,
 }
+
+/// Held for longer than that, a toy was not clicked.
+const CLICK: Duration = Duration::from_millis(400);
+/// How far around the pointer a toy on the end of your hand takes the click, in units of the cat.
+const GRIP: f32 = 24.0;
 
 pub struct App {
     studio: Rc<Studio>,
@@ -586,8 +589,10 @@ impl App {
     }
     fn remember(&mut self) {
         self.kept = Instant::now();
+        self.put_back();
         config::keep_mind(self.cat.lasting());
-        config::keep_care(&(self.cat.write_care() + &self.kitchen.write()));
+        let out = self.cat.dishes[0].and_then(|d| d.untouched());
+        config::keep_care(&(self.cat.write_care() + &self.kitchen.write(out)));
         config::keep_purse(&self.purse);
     }
     /// These are yours now.
@@ -890,6 +895,12 @@ impl App {
             }
         }
     }
+    /// What the cat did not want is in the fridge again.
+    fn put_back(&mut self) {
+        for f in self.cat.care.back.drain(..) {
+            self.kitchen.pantry.put(f, 1);
+        }
+    }
     /// Whoever has seen it need not see it again.
     fn learned(&self) {
         config::keep_lessons(&self.guide.lessons.write());
@@ -941,6 +952,15 @@ impl App {
     fn on_cat(&self, p: (i32, i32)) -> bool {
         let (c, s) = (&self.cat, self.habits().s);
         !c.outside() && (p.0 as f32 - c.x).abs() < 48.0 * s && (-96.0 * s..8.0 * s).contains(&(p.1 as f32 - c.y))
+    }
+    /// A toy is on the end of your hand, and a click on this window puts it away: it, or the cat in front of it.
+    fn leads(&self, h: isize) -> bool {
+        self.cat.ball.is_some_and(|b| b.kind.led()) && (h == self.yarn.hwnd.0 as isize || h == self.layer.hwnd.0 as isize)
+    }
+    /// Has the mouse gone so far that this is no click?
+    fn pulled(&self, from: (i32, i32)) -> bool {
+        let p = sys::pointer();
+        (p.0 - from.0).abs() + (p.1 - from.1).abs() > (6.0 * self.world.k) as i32
     }
     /// All windows in front of the bar, from the back to the front.
     fn raise(&self) {
@@ -997,6 +1017,8 @@ impl App {
                     self.stroll(p);
                 }
             }
+            // Like the comb: one click, or the other button, and it is out of your hand.
+            Ev::Down(h) | Ev::Menu(h) if self.leads(h) => self.cat.put_away(),
             // With the button up again it opens, like everything else on the bar.
             Ev::Down(h) if self.paw.mine(h) => {
                 unsafe { SetCapture(HWND(h as _)) };
@@ -1050,7 +1072,7 @@ impl App {
             Ev::Down(h) => {
                 let p = sys::pointer();
                 unsafe { SetCapture(HWND(h as _)) };
-                self.grab = if h == self.yarn.hwnd.0 as isize { Grab::Ball } else { Grab::Cat(p.0, p.1, sys::alt()) };
+                self.grab = if h == self.yarn.hwnd.0 as isize { Grab::Ball { from: p, at: Instant::now(), moved: false } } else { Grab::Cat(p.0, p.1, sys::alt()) };
                 self.was = self.card.is_cat() || self.card.just_was(card::Kind::Care);
             }
             Ev::Up => {
@@ -1062,7 +1084,9 @@ impl App {
                     Grab::Paw => self.press_paw(),
                     Grab::Cat(..) => self.cat.poke(),
                     Grab::Carry => self.cat.let_go(&self.world, &h),
-                    Grab::Ball => self.cat.throw_ball(&h),
+                    // Only a click, and nobody throws it: it goes back into the box.
+                    Grab::Ball { from, at, moved } if !moved && at.elapsed() < CLICK && !self.pulled(from) => self.cat.put_away(),
+                    Grab::Ball { .. } => self.cat.throw_ball(&h),
                     Grab::Bar => self.faces.let_go(),
                     Grab::None => return,
                 }
@@ -1395,6 +1419,7 @@ impl App {
         let since = (now - self.last).as_secs_f32();
         self.last = now;
         self.news();
+        self.put_back();
         if self.world.covered && !self.away {
             self.faces.close();
             self.toybox.close();
@@ -1458,11 +1483,13 @@ impl App {
         }
         self.card.stays = false;
         let p = sys::pointer();
-        if let Grab::Cat(x, y, _) = self.grab {
-            if (p.0 - x).abs() + (p.1 - y).abs() > (6.0 * self.world.k) as i32 {
+        match self.grab {
+            Grab::Cat(x, y, _) if self.pulled((x, y)) => {
                 self.grab = Grab::Carry;
                 self.cat.grab();
             }
+            Grab::Ball { from, at, moved: false } if self.pulled(from) => self.grab = Grab::Ball { from, at, moved: true },
+            _ => {}
         }
         let every = if self.cat.pace() > 30.0 { 100 } else { 400 };
         if now - self.looked > Duration::from_millis(every) {
@@ -1484,7 +1511,7 @@ impl App {
         let h = self.habits();
         match self.grab {
             Grab::Carry => self.cat.carry(p.0 as f32, p.1 as f32, dt, &self.world, &h),
-            Grab::Ball => self.cat.hold_ball(p.0 as f32, p.1 as f32, dt, &self.world),
+            Grab::Ball { .. } => self.cat.hold_ball(p.0 as f32, p.1 as f32, dt, &self.world),
             _ => {}
         }
         if self.world.covered && !self.cat.held() {
@@ -1865,10 +1892,8 @@ impl App {
             },
         }
         let Some(b) = &c.ball else {
-            GHOST.set(0);
             return self.yarn.hide();
         };
-        GHOST.set(if b.kind.led() { self.yarn.hwnd.0 as isize } else { 0 });
         if b.vx.abs() > 5.0 {
             self.pull = b.vx.signum();
         }
@@ -1884,10 +1909,17 @@ impl App {
         if b.kind == Toy::Feather {
             (x0, y0, x1, y1) = (x0.min(hand.0 - 12.0), y0.min(hand.1 - 12.0), x1.max(hand.0 + 58.0), y1.max(hand.1 + 42.0));
         }
+        if b.kind.led() {
+            (x0, y0, x1, y1) = (x0.min(hand.0 - GRIP), y0.min(hand.1 - GRIP), x1.max(hand.0 + GRIP), y1.max(hand.1 + GRIP));
+        }
         let (x, y) = ((b.x + x0 * s).floor(), (b.y + y0 * s).floor());
         self.yarn.solid = b.there();
         let _ = self.yarn.show(x as i32, y as i32, ((x1 - x0) * s) as i32 + 1, ((y1 - y0) * s) as i32 + 1, |pen| {
             pen.at(b.x - x, b.y - y, s, |pen| {
+                if b.kind.led() {
+                    // Your hand takes the click, even where there is nothing of the picture.
+                    pen.oval(hand.0, hand.1, GRIP - 1.0, GRIP - 1.0, crate::pen::Ink(0x000000, 0.006));
+                }
                 if b.kind == Toy::Feather {
                     toys::wand(pen, hand);
                 }
@@ -1961,6 +1993,7 @@ fn known<'a>(c: &'a Config, cat: &'a Cat, k: &'a Kitchen, room: &Option<Room>, p
         cfg: c,
         asleep: !cat.awake(),
         drowsy: cat.drowsy(),
+        sleepy: cat.mind.sleepy,
         deep: cat.lulled,
         room: room.as_ref().is_some_and(|r| !r.closing()),
         pantry: &k.pantry,
@@ -2871,6 +2904,102 @@ toured = yes");
         a.park.call_home(true);
         sys::HAND.set(None);
     }
+    /// A full cat shows that it wants none, and the bowl is in the fridge again, in the file, too.
+    #[test]
+    #[ignore = "it shows a second cat on your screen for a few seconds"]
+    fn what_it_does_not_want_goes_back_into_the_fridge() {
+        assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
+        register().unwrap();
+        config::keep_care("");
+        Config { met: true, ..Config::default() }.save();
+        let mut a = App::new(false).unwrap();
+        a.icon(false);
+        hand(a.world.left + 600.0, a.world.top + 200.0);
+        go(&mut a, 0.5);
+        a.cat.needs.full = 1.6;
+        let had = a.kitchen.pantry.has(Food::Kibble);
+        assert!(a.kitchen.pantry.take(Food::Kibble));
+        a.cat.serve(Fill::Food(Food::Kibble), a.cat.x - 160.0 * a.world.k);
+        let t = Instant::now();
+        while !a.cat.says.is_some_and(|s| s.0 == crate::words::NO_MORE && s.1 > 0.4) && t.elapsed().as_secs() < 6 {
+            go(&mut a, 0.05);
+        }
+        assert!(t.elapsed().as_secs() < 6, "{:?}", a.cat.says);
+        photo("f1-none", &a);
+        // It ends here: nothing is lost.
+        a.remember();
+        let mut next = Kitchen::new(&a.studio, CAT).unwrap();
+        next.read(&config::care());
+        assert_eq!((a.kitchen.pantry.has(Food::Kibble), next.pantry.has(Food::Kibble)), (had - 1, had));
+        a.cat.dishes[0].as_mut().unwrap().age = crate::clock::DISH_STAYS - 1.0;
+        go(&mut a, 1.5);
+        assert_eq!((a.kitchen.pantry.has(Food::Kibble), a.cat.dishes[0]), (had, None));
+        a.remember();
+        next.read(&config::care());
+        assert_eq!(next.pantry.has(Food::Kibble), had);
+    }
+    /// One click puts a toy away, whether it hangs on your hand or lies on the bar. Pulled or held it stays.
+    #[test]
+    #[ignore = "it shows a second cat on your screen for a few seconds"]
+    fn a_click_puts_the_toy_away() {
+        assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
+        register().unwrap();
+        Config { met: true, ..Config::default() }.save();
+        let mut a = App::new(false).unwrap();
+        a.icon(false);
+        let (x, y) = (a.world.left + 700.0, a.world.bottom - 140.0);
+        hand(x, y);
+        go(&mut a, 0.5);
+        let yarn = a.yarn.hwnd;
+        for (i, t) in [Toy::Feather, Toy::Laser].into_iter().enumerate() {
+            // On the bar, and also high above it, where the light does not get.
+            for up in [0.0, 300.0] {
+                hand(x, y - up);
+                a.take(t);
+                go(&mut a, 0.4);
+                photo(&format!("t{i}-{up}"), &a);
+                let there = unsafe { WindowFromPoint(POINT { x: x as i32, y: (y - up) as i32 }) };
+                assert_eq!(there, yarn, "{t:?} {up}");
+                tap(&mut a, yarn);
+                assert!(a.cat.ball.is_none() && a.grab == Grab::None, "{t:?}");
+            }
+            // The cat may be in front of it, and is not poked.
+            a.take(t);
+            let cat = a.layer.hwnd;
+            tap(&mut a, cat);
+            assert!(a.cat.ball.is_none(), "{t:?}");
+            a.take(t);
+            a.event(Ev::Menu(yarn.0 as isize));
+            assert!(a.cat.ball.is_none() && !a.card.is_open(), "{t:?}");
+        }
+        for t in [Toy::Yarn, Toy::Mouse, Toy::Fish, Toy::Cucumber] {
+            let give = |a: &mut App| {
+                a.take(t);
+                go(a, 0.1);
+                let b = a.cat.ball.unwrap();
+                hand(b.x, b.y);
+            };
+            give(&mut a);
+            tap(&mut a, yarn);
+            assert!(a.cat.ball.is_none(), "{t:?} is still there");
+            // Thrown.
+            give(&mut a);
+            a.event(Ev::Down(yarn.0 as isize));
+            hand(x + 90.0, y - 60.0);
+            go(&mut a, 0.1);
+            a.event(Ev::Up);
+            assert!(a.cat.ball.is_some_and(|b| !b.held), "{t:?} was thrown");
+            a.cat.ball = None;
+            // Held for a while.
+            give(&mut a);
+            a.event(Ev::Down(yarn.0 as isize));
+            go(&mut a, 0.6);
+            a.event(Ev::Up);
+            assert!(a.cat.ball.is_some(), "{t:?} was held");
+            a.cat.ball = None;
+        }
+        sys::HAND.set(None);
+    }
     /// Nobody looks after it any more, also after a new start, and then somebody does again.
     #[test]
     #[ignore = "it shows a second cat on your screen for a few seconds"]
@@ -2890,6 +3019,8 @@ toured = yes");
         a.cat.serve(Fill::Food(crate::pantry::Food::Kibble), a.world.left + 900.0);
         let food = a.kitchen.pantry.all();
         go(&mut a, 1.0);
+        // If it has not been there yet, that is in the fridge now.
+        let food = food + a.cat.dishes[0].and_then(|d| d.untouched()).is_some() as u32;
         assert!(a.coins.hit(a.coins.window(0).0 as isize).is_some());
         a.tend(set);
         let still = |a: &App| (a.cat.write_care().lines().filter(|l| !l.starts_with("glad") && !l.starts_with("cross")).map(String::from).collect::<Vec<_>>(), a.cat.lasting().write(0), a.purse.write());

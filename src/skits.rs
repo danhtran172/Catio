@@ -751,6 +751,17 @@ pub fn goes(a: Act) -> bool {
     let steps = Gait::ALL.iter().any(|g| g.act() == a);
     steps || matches!(a, Act::Skid | Act::Jump | Act::Fall | Act::Climb | Act::Pounce | Act::Catch | Act::Crab | Act::Circle | Act::Spin | Act::Flip)
 }
+/// How it is while you stroke it: as it was, as far as one can enjoy anything like that. `None`: it sits down for it.
+pub fn basks(a: Act) -> Option<Act> {
+    Some(match a {
+        Act::Sit | Act::Stand | Act::Loaf | Act::Sleep | Act::Dream | Act::Upside | Act::Sphinx | Act::Chin | Act::Side | Act::Sprawl | Act::Belly | Act::Flop => a,
+        // Still on its paws, whatever it was about to do.
+        Act::Meow | Act::LookBack | Act::Sniff | Act::Rub | Act::Knead | Act::Land => Act::Stand,
+        // The rest of what it does while it sits.
+        Act::Blink | Act::Tilt | Act::Listen | Act::LookUp | Act::Proud | Act::Blep | Act::Yawn | Act::Wash | Act::Bib | Act::Flank | Act::Groom | Act::Wink | Act::Polite | Act::Nod | Act::Tap => Act::Sit,
+        _ => return None,
+    })
+}
 /// Which of `QUIRKS` this cat has.
 pub fn habits(who: Who) -> usize {
     let breed = BREEDS[who.0 % BREEDS.len()].id;

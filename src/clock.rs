@@ -109,8 +109,10 @@ pub const PARCHED: f32 = 0.95;
 /// Between two requests, and after three in vain.
 pub const ASKS: f32 = 8.0 * MINUTE;
 pub const GIVES_UP: f32 = 20.0 * MINUTE;
-/// A bowl stays for so many seconds, whether the cat takes from it or not, and what was in it is gone.
+/// A bowl stays for so many seconds. What the cat has not touched goes back into the fridge, and the rest is gone.
 pub const DISH_STAYS: f32 = 30.0;
+/// If the cat wants it and is only busy with something else, it stays for so many more.
+pub const DISH_WAITS: f32 = 5.0 * MINUTE;
 
 // What it thinks of you.
 

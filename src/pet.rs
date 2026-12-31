@@ -3,7 +3,7 @@
 use crate::breed::{of, Coat, Ears, Who, BREEDS};
 use crate::card::Now;
 use crate::cat::{self, Look};
-use crate::clock::{HUNGRY, RIPE, THIRSTY};
+use crate::clock::{DROWSY, FASTER, HUNGRY, RIPE, THIRSTY};
 use crate::diary::{age, exactly, kilos, youth, Photo};
 use crate::dress::Outfit;
 use crate::glyphs::{self, Glyph};
@@ -26,6 +26,8 @@ pub struct Facts {
     stats: [(String, &'static str); 2],
     /// How full it is, how much it has drunk and how agile it is, of 100.
     needs: [u32; 3],
+    /// How sleepy it is, of 100, as long as it is awake.
+    sleepy: Option<u32>,
     /// What it says, and whether it asks for something.
     says: String,
     asks: bool,
@@ -52,6 +54,13 @@ pub const WET: [u32; 2] = [0x2f78ad, 0x4088b4];
 pub const AGILE: [u32; 2] = [0x94508a, 0xa0649a];
 /// What runs low is red, and that too is deeper on the dark card.
 const LOW: [u32; 2] = [paw::ASKS, 0xcf5a48];
+/// The moon comes up when it is sleepy enough, at the right of its paw: more than this, of 100.
+pub const SLEEPY: u32 = 70;
+const NIGHT: [u32; 2] = [0x5f6cc0, 0x7480cc];
+const MOON: (f32, f32, f32) = (BOND.x + BOND.w - 21.0, BOND.y + BOND.h / 2.0, 17.0);
+/// Where one takes hold of the cat to turn it round, and how far the hand goes for once round.
+pub const TURNS: Box2 = bx(DISC.0 - DISC.2, DISC.1 - DISC.2 - 8.0, 2.0 * DISC.2, 2.0 * DISC.2 + 8.0);
+pub const ROUND: f32 = 260.0;
 /// What it can be told to do, in one slim row.
 pub const ACTIONS: Box2 = bx(EDGE, EARS + 296.0, WIDE - 2.0 * EDGE, 34.0);
 pub const HIGH: f32 = EARS + 348.0;
@@ -146,6 +155,7 @@ impl Facts {
                 None => t("cat age", "tuổi mèo"),
             })],
             needs: now.needs.map(|n| (n * 100.0).round().clamp(0.0, 100.0) as u32),
+            sleepy: (now.cfg.care && !now.asleep).then(|| (now.sleepy * 100.0).round().clamp(0.0, 100.0) as u32),
             says: if asks {
                 format!("{} {}", t("Meow! Needs", "Meo! Cần"), needs.join(", "))
             } else if !now.cfg.care {
@@ -174,6 +184,9 @@ fn stat(i: usize) -> Box2 {
 fn column(i: usize) -> Box2 {
     bx(WIDE - EDGE - COLUMN.0 - (2 - i) as f32 * (COLUMN.0 + BETWEEN), DISC.1 - COLUMN.1 / 2.0, COLUMN.0, COLUMN.1)
 }
+fn moon() -> Box2 {
+    bx(MOON.0 - MOON.2, MOON.1 - MOON.2, 2.0 * MOON.2, 2.0 * MOON.2)
+}
 fn shot(i: usize) -> Box2 {
     let gap = (WIDE - ROW as f32 * SHOT.0) / (ROW + 1) as f32;
     let x = gap + (i % ROW) as f32 * (SHOT.0 + gap);
@@ -184,8 +197,8 @@ fn sag(x: f32, row: usize) -> f32 {
     let u = x / WIDE * 2.0 - 1.0;
     THREAD + DOWN * row as f32 - 5.0 + 6.0 * (1.0 - u * u)
 }
-/// What there is to say about what lies there: where, its name, and a line. All of it from the corner of the card. Only what is not to be read there
-/// anyway: how much is in a column, and when a kitten is grown up.
+/// What there is to say about what lies there: where, its name, and a line. All of it from the corner of the card. Every number has a word about it,
+/// but never why it weighs what it weighs.
 pub fn hint(x: f32, y: f32, f: &Facts, vi: bool) -> Option<(Box2, String, String)> {
     let t = |en: &'static str, viet: &'static str| if vi { viet } else { en };
     let of = |r: Box2, what: &str, line: &str| Some((r, what.to_string(), line.to_string()));
@@ -197,9 +210,38 @@ pub fn hint(x: f32, y: f32, f: &Facts, vi: bool) -> Option<(Box2, String, String
     }
     if let Some(i) = (0..3).find(|i| column(*i).has(x, y)) {
         let what = [t("Food", "No bụng"), t("Water", "Nước"), t("Agile", "Lanh lẹ")][i];
-        return of(column(i), &format!("{what}: {}/100", f.needs[i]), "");
+        // What it is good for: see `Cat::zeal`.
+        let faster = ((FASTER - 1.0) * f.needs[2] as f32).round();
+        let line = match i {
+            0 => t("It asks for food below 40, and finds no coins once this is empty", "Dưới 40 mèo đòi ăn, cạn hết thì ngừng tìm xu").into(),
+            1 => t("It asks for water below 40, and finds no coins once this is nearly empty", "Dưới 40 mèo đòi uống, gần cạn thì ngừng tìm xu").into(),
+            _ if faster < 1.0 => t("Better food makes it find coins faster, up to one and a half times", "Cho ăn món ngon để mèo tìm xu nhanh hơn, tối đa gấp rưỡi").into(),
+            _ if vi => format!("Mèo tìm xu nhanh hơn {faster}%"),
+            _ => format!("It finds coins {faster}% faster"),
+        };
+        return of(column(i), &format!("{what}: {}/100", f.needs[i]), &line);
     }
-    let (kitten, left) = f.grows.filter(|_| stat(1).has(x, y))?;
+    if let Some(s) = f.sleepy.filter(|s| *s > SLEEPY && moon().has(x, y)) {
+        let line = if s as f32 >= DROWSY * 100.0 { t("It wants no games now, and will go to bed soon", "Mèo hết muốn chơi, sắp đi ngủ") } else { t("Bedtime is near", "Sắp tới giờ ngủ rồi") };
+        return of(moon(), &format!("{}: {s}/100", t("Sleepy", "Buồn ngủ")), line);
+    }
+    if stat(0).has(x, y) {
+        let line = match f.trend {
+            1.. => t("Putting on weight", "Đang tăng cân"),
+            0 => t("Keeps its weight", "Đang giữ cân"),
+            _ => t("Losing weight", "Đang giảm cân"),
+        };
+        return of(stat(0), &format!("{}: {}", t("Weight", "Cân nặng"), f.stats[0].0), line);
+    }
+    if BOND.has(x, y) && x < MOON.0 - MOON.2 - 4.0 {
+        return of(BOND, &format!("{}: {}/100", f.level, f.points), t("The fonder it is of you, the more coins it finds and the longer you can stroke it", "Càng thân, mèo càng siêng tìm xu và cho vuốt lâu hơn"));
+    }
+    if !stat(1).has(x, y) {
+        return None;
+    }
+    let Some((kitten, left)) = f.grows else {
+        return of(stat(1), &f.stats[1].0, t("Every hour together is a month of its life", "Mỗi giờ bên nhau là một tháng tuổi"));
+    };
     let (is, next) = if kitten { (t("A kitten", "Mèo con"), t("Half grown", "mèo nhỡ")) } else { (t("Half grown", "Mèo nhỡ"), t("A cat", "mèo lớn")) };
     let line = match (left, vi) {
         (90.., true) => format!("Khoảng {} giờ nữa là thành {next}", (left + 30) / 60),
@@ -284,14 +326,14 @@ fn mixed(a: u32, b: u32, much: f32) -> u32 {
 }
 
 /// The cat as it is in this photograph, or as it would be if one took it now.
-fn sits(pen: &Pen, who: Who, p: &Photo, young: f32, x: f32, y: f32, size: f32) {
+fn sits(pen: &Pen, who: Who, p: &Photo, young: f32, spin: f32, x: f32, y: f32, size: f32) {
     let faces_you = matches!(p.act, Act::Sit | Act::Beg | Act::Wave | Act::Proud | Act::Yawn);
     let look = Look {
         breed: of(who),
         pose: pose(p.act, 0.4, 0.4).aged(young),
         t: 0.4,
         face: if faces_you { 0.0 } else { 1.0 },
-        spin: 0.0,
+        spin,
         shadow: 0.7,
         behind: false,
         shape: p.shape,
@@ -331,7 +373,7 @@ pub fn album(pen: &Pen, c: &Colours, photos: &[Photo], who: Who, dark: bool, vi:
         if dark {
             glow(pen, inner);
         }
-        sits(pen, who, p, youth(p.month as f64), r.x + r.w / 2.0, inner.bottom() - 4.0, 0.72);
+        sits(pen, who, p, youth(p.month as f64), 0.0, r.x + r.w / 2.0, inner.bottom() - 4.0, 0.72);
         let when = exactly(p.month, vi);
         let size = fit(pen, &when, 11.5, 400, r.w - 9.0);
         pen.text(&when, bx(r.x + 2.0, r.bottom() - 20.0, r.w - 4.0, 18.0), FONT, size, 400, Align::Center, ink(if dark { c.text } else { c.dim }));
@@ -342,9 +384,9 @@ pub fn album(pen: &Pen, c: &Colours, photos: &[Photo], who: Who, dark: bool, vi:
     pen.text(if vi { "Mỗi năm tuổi có thêm một tấm" } else { "One more for every year of its life" }, foot, FONT, 12.0, 400, Align::Left, ink(c.dim));
 }
 
-/// The corner of the card is at 0, 0. The name is written by the card itself.
+/// The corner of the card is at 0, 0. The name is written by the card itself. `spin`: how far you have turned the cat round.
 #[allow(clippy::too_many_arguments)]
-pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young): (f32, f32, f32), wear: Outfit, dark: bool, bright: u32) {
+pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young, spin): (f32, f32, f32, f32), wear: Outfit, dark: bool, bright: u32) {
     let line = |s: &str, r: Box2, size: f32, weight: u16, align: Align, colour: u32| pen.text(s, r, FONT, fit(pen, s, size, weight, r.w - 1.0), weight, align, ink(colour));
 
     line(&f.about, bx(EDGE, EARS + 42.0, WIDE - 2.0 * EDGE, 19.0), 12.5, 400, Align::Left, c.dim);
@@ -367,7 +409,7 @@ pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young): (
             pen.line(&[(at + 3.8, y + s * 0.25), (at, y + s)], 2.0, ink(bright));
         }
     }
-    sits(pen, who, &Photo { month: 0, shape, mop, act: Act::Sit, wear }, young, DISC.0, DISC.1 + 41.0, 1.15);
+    sits(pen, who, &Photo { month: 0, shape, mop, act: Act::Sit, wear }, young, spin, DISC.0, DISC.1 + 41.0, 1.15);
 
     // What it says comes from above.
     let rows = rows(&f.says, fit(pen, &f.says, 13.0, 600, SAYS.w - 28.0) < 11.0);
@@ -397,11 +439,23 @@ pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young): (
         });
     }
 
+    if let Some(s) = f.sleepy.filter(|s| *s > SLEEPY) {
+        // The moon, as full as the cat is sleepy.
+        let (r, paint) = (moon(), NIGHT[dark as usize]);
+        let icon = |pen: &Pen, colour: u32, back: u32| pen.at(MOON.0, MOON.1, 0.95, |pen| glyphs::paint(pen, Glyph::Nap, 0.0, 0.0, colour, back));
+        pen.oval(MOON.0, MOON.1, MOON.2, MOON.2, ink(c.track));
+        icon(pen, c.dim, c.track);
+        let high = r.h * s as f32 / 100.0;
+        pen.within(bx(r.x, r.bottom() - high, r.w, high), |pen| {
+            pen.oval(MOON.0, MOON.1, MOON.2, MOON.2, ink(paint));
+            icon(pen, if dark { c.text } else { 0xffffff }, paint);
+        });
+    }
     beans(pen, c, BOND.x + 22.0, BOND.y + BOND.h / 2.0 - 1.0, 41.0, f.points);
     let x = BOND.x + 58.0;
     pen.text(&f.level, bx(x, BOND.y + 1.0, 200.0, 22.0), FONT, 15.5, 650, Align::Left, ink(c.text));
     pen.text(&f.points.to_string(), bx(x + pen.wide(&f.level, FONT, 15.5, 650) + 7.0, BOND.y + 2.0, 40.0, 22.0), FONT, 13.5, 400, Align::Left, ink(c.dim));
-    line(&f.together, bx(x, BOND.y + 23.0, BOND.right() - x, 19.0), 12.5, 400, Align::Left, mixed(c.dim, c.text, 0.2));
+    line(&f.together, bx(x, BOND.y + 23.0, MOON.0 - MOON.2 - 6.0 - x, 19.0), 12.5, 400, Align::Left, mixed(c.dim, c.text, 0.2));
 }
 
 #[cfg(test)]
@@ -418,7 +472,7 @@ mod tests {
     }
     #[test]
     fn everything_on_it_has_its_place() {
-        let places: Vec<Box2> = [TITLE, PHOTOS, BACK, SAYS, BOND, ACTIONS].into_iter().chain((0..2).map(stat)).chain((0..3).map(column)).collect();
+        let places: Vec<Box2> = [TITLE, PHOTOS, BACK, SAYS, bx(BOND.x, BOND.y, MOON.0 - MOON.2 - 4.0 - BOND.x, BOND.h), moon(), ACTIONS].into_iter().chain((0..2).map(stat)).chain((0..3).map(column)).collect();
         let shots: Vec<Box2> = (0..ROW * ROWS).map(shot).collect();
         for (places, top, high) in [(places, EARS, HIGH), (shots, 46.0, ALBUM.1 - 24.0)] {
             for (i, a) in places.iter().enumerate() {
@@ -452,6 +506,7 @@ mod tests {
             ripe: false,
             stats: std::array::from_fn(|_| (String::new(), "")),
             needs: [72, 30, 40],
+            sleepy: Some(40),
             says: String::new(),
             asks: false,
             level: String::new(),
@@ -461,8 +516,16 @@ mod tests {
         };
         let off = Facts { raised: false, ..on.clone() };
         let at = |r: Box2, x: f32, f: &Facts| hint(r.x + x, r.y + 5.0, f, false).map(|h| h.1);
-        // What is written there needs no word about it, but one that grows says for how long.
-        assert!([stat(0), stat(1), BOND].iter().all(|r| at(*r, 5.0, &on).is_none()) && at(BOND, 90.0, &on).is_none());
+        // Every number has a word about it, and one that grows says for how long.
+        assert_eq!([stat(0), stat(1), BOND].map(|r| hint(r.x + 5.0, r.y + 5.0, &on, true).unwrap().2), ["Đang giữ cân", "Mỗi giờ bên nhau là một tháng tuổi", "Càng thân, mèo càng siêng tìm xu và cho vuốt lâu hơn"]);
+        assert_eq!(hint(BOND.x + 90.0, BOND.y + 5.0, &on, false).unwrap().1, ": 47/100");
+        assert_eq!(hint(5.0 + stat(0).x, 5.0 + stat(0).y, &Facts { trend: -1, ..on.clone() }, false).unwrap().2, "Losing weight");
+        // The moon is only there for one that is sleepy, and awake.
+        let m = moon();
+        let sleepy = |s: Option<u32>| hint(m.x + 5.0, m.y + 15.0, &Facts { sleepy: s, ..on.clone() }, false).map(|h| (h.1, h.2));
+        assert_eq!([Some(40), Some(70), None].map(sleepy), [None, None, None]);
+        assert_eq!(sleepy(Some(71)), Some(("Sleepy: 71/100".into(), "Bedtime is near".into())));
+        assert_eq!(sleepy(Some(90)).unwrap().1, "It wants no games now, and will go to bed soon");
         let small = Facts { grows: Some((true, 150)), ..on.clone() };
         let half = Facts { grows: Some((false, 40)), ..on.clone() };
         let r = stat(1);
@@ -472,11 +535,14 @@ mod tests {
             "Khoảng 40 phút nữa là thành mèo lớn",
             "A cat in about 40 minutes",
         ]);
-        assert_eq!((at(stat(0), 5.0, &small), at(stat(1), 5.0, &small).as_deref()), (None, Some("A kitten")));
+        assert_eq!(at(stat(1), 5.0, &small).as_deref(), Some("A kitten"));
         assert_eq!(at(stat(1), 5.0, &Facts { raised: false, ..small }), None);
         // The columns tell how much there is, and are only there if you look after it.
         assert_eq!((at(column(0), 5.0, &on).as_deref(), at(column(1), 5.0, &on).as_deref(), at(column(0), 5.0, &off)), (Some("Food: 72/100"), Some("Water: 30/100"), None));
         assert_eq!(at(column(2), 5.0, &on).as_deref(), Some("Agile: 40/100"));
+        // And what that is good for.
+        let agile = |n: u32| hint(column(2).x + 5.0, column(2).y + 5.0, &Facts { needs: [72, 30, n], ..on.clone() }, true).unwrap().2;
+        assert_eq!([0, 40, 100].map(agile), ["Cho ăn món ngon để mèo tìm xu nhanh hơn, tối đa gấp rưỡi", "Mèo tìm xu nhanh hơn 20%", "Mèo tìm xu nhanh hơn 50%"]);
         assert_eq!(rows("Needs food, water, the comb", true), ["Needs food,", "water, the comb"]);
         assert_eq!((rows("Needs food, water", false).len(), rows("Purr", true).len()), (1, 1));
         // What speaks for itself says nothing, unless nobody looks after it.

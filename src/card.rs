@@ -151,6 +151,8 @@ pub struct Now<'a> {
     pub asleep: bool,
     /// It is awake, but not for long any more.
     pub drowsy: bool,
+    /// How sleepy it is, 1 is dead tired.
+    pub sleepy: f32,
     pub deep: bool,
     /// The playroom is there.
     pub room: bool,
@@ -416,7 +418,8 @@ fn spots(kind: Kind, care: bool) -> Vec<(Box2, Pick)> {
             let out = |r: Box2| bx(RIM + r.x, RIM + r.y, r.w, r.h);
             let (r, w) = (pet::ACTIONS, pet::ACTIONS.w / ACTIONS.len() as f32);
             let acts = ACTIONS.into_iter().enumerate().map(|(i, p)| (out(bx(r.x + i as f32 * w, r.y, w, r.h)), p));
-            [(title(kind), Pick::Name), (out(pet::PHOTOS), Pick::Photos), (out(pet::BACK), Pick::Info)].into_iter().chain(acts).collect()
+            // The cat itself can be turned round.
+            [(title(kind), Pick::Name), (out(pet::PHOTOS), Pick::Photos), (out(pet::BACK), Pick::Info), (out(pet::TURNS), Pick::Turn)].into_iter().chain(acts).collect()
         }
         // Only where there is another page one can go to it.
         Kind::Album(at, of) => {
@@ -780,7 +783,7 @@ impl Card {
         }
     }
     pub fn moving(&self) -> bool {
-        self.open && (self.age < GROWS || self.kind == Kind::Game || matches!(self.kind, Kind::Meet(_)) && (self.turns || self.pulls.is_some()) || self.lively() || self.glides() || self.aside.busy())
+        self.open && (self.age < GROWS || self.kind == Kind::Game || matches!(self.kind, Kind::Meet(_)) && (self.turns || self.pulls.is_some()) || self.kind == Kind::Info && (self.spin != 0.0 || self.pulls.is_some()) || self.lively() || self.glides() || self.aside.busy())
     }
     pub fn listens(&self) -> bool {
         self.open && self.mine(sys::front())
@@ -923,6 +926,11 @@ impl Card {
         self.spin = (self.spin + much).rem_euclid(TAU);
         self.turns = false;
     }
+    /// Let go of, it turns back to you, the short way round.
+    fn turn_back(&mut self, dt: f32) {
+        let left = if self.spin > TAU / 2.0 { TAU - self.spin } else { -self.spin };
+        self.spin = if left.abs() < 0.02 { 0.0 } else { (self.spin + left * (dt * 7.0).min(1.0)).rem_euclid(TAU) };
+    }
     /// What the button buys: what it tries on of those you are looking at, or else what you have tried on last, or the first thing that is not yours.
     pub fn buys(&self) -> Option<usize> {
         let here = if let Kind::Rack(slot, _) = self.kind { self.tries[slot] } else { None };
@@ -971,7 +979,8 @@ impl Card {
         if p == Pick::Turn {
             // Once from one side of its place to the other is once round, and what is in front goes with the hand.
             let was = std::mem::replace(&mut self.held, x);
-            return self.turn_by((was - x) / turntable().w * TAU);
+            let round = if self.kind == Kind::Info { pet::ROUND } else { turntable().w };
+            return self.turn_by((was - x) / round * TAU);
         }
         self.pull(p, (x - r.x - END) / (r.w - 2.0 * END), done, now);
     }
@@ -1347,6 +1356,9 @@ impl Card {
         if matches!(self.kind, Kind::Meet(_)) && self.turns {
             self.spin = (self.spin + dt * TAU / 9.0).rem_euclid(TAU);
         }
+        if self.kind == Kind::Info && self.pulls != Some(Pick::Turn) {
+            self.turn_back(dt);
+        }
         self.glide(dt);
         if self.kind == Kind::Shut && stove(now.diary.months) == Kind::Stove {
             // Old enough, right now.
@@ -1369,6 +1381,9 @@ impl Card {
         v.folds = self.folds();
         if matches!(self.kind, Kind::Meet(_)) {
             (v.spin, v.kid) = (self.spin, self.kid);
+        }
+        if self.kind == Kind::Info {
+            v.spin = self.spin;
         }
         if self.lively() {
             v.t = self.clock;
@@ -1505,6 +1520,7 @@ impl Card {
                 cfg: if name.contains("plain") { &plain } else if name.contains("dress") && !new || kind == Kind::Info && !new { &clad } else { &cfg },
                 asleep: dark,
                 drowsy: false,
+                sleepy: 0.82,
                 deep: dark,
                 room: dark,
                 pantry: if name.contains("coin") { &stuffed } else { &some },
@@ -2025,7 +2041,7 @@ fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
     let at = looked.map(|i| all[i].1);
     if let Some(f) = &v.facts {
         let bright = if v.dark { YARN } else { 0xc07a10 };
-        pen.at(RIM, RIM, 1.0, |pen| pet::paint(pen, c, f, v.who, (v.shape, v.mop, v.young), v.wear, v.dark, bright));
+        pen.at(RIM, RIM, 1.0, |pen| pet::paint(pen, c, f, v.who, (v.shape, v.mop, v.young, v.spin), v.wear, v.dark, bright));
     } else {
         let ground = RIM + TOP - 5.0;
         if v.dark {
@@ -2368,6 +2384,7 @@ fn says(p: Pick, kind: Kind, now: &Now) -> Option<(String, String)> {
         Pick::Back => of(t("Back", "Quay lại"), ""),
         Pick::Breeds if kind == Kind::Coats => of(t("Back to the breeds", "Quay lại chọn giống"), ""),
         Pick::Breeds => of(t("Another cat", "Đổi mèo"), ""),
+        Pick::Turn if kind == Kind::Info => of(t("Pull it to turn it round", "Kéo để xoay mèo"), ""),
         Pick::Breed(_) | Pick::Coat(_) | Pick::Turn | Pick::Raise(_) | Pick::Adopt => None,
         Pick::Set(i) => prefs::hint(i).and_then(|h| of(prefs::name(i, now.vi), t(h.0, h.1))),
         Pick::Close => None,
@@ -2495,6 +2512,7 @@ mod tests {
             cfg,
             asleep: false,
             drowsy: false,
+            sleepy: 0.0,
             deep: false,
             room: false,
             pantry,
@@ -2676,6 +2694,30 @@ mod tests {
         for (i, a) in all.iter().enumerate() {
             assert!(all[..i].iter().all(|b| a.0.x >= b.0.right() || b.0.x >= a.0.right() || a.0.y >= b.0.bottom() || b.0.y >= a.0.bottom()), "{:?}", a.1);
         }
+    }
+    /// Yours on its card goes with the hand as well, and turns back to you as soon as you let go.
+    #[test]
+    fn yours_can_be_turned_on_its_card() {
+        let (p, g) = (Pantry::default(), Goes::default());
+        let now = now("", &p, &g);
+        for way in [1.0, -1.0] {
+            let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
+            (c.open, c.kind, c.age) = (true, Kind::Info, 9.0);
+            let (x, y) = (RIM + pet::TURNS.x + 50.0, RIM + pet::TURNS.y + 50.0);
+            let hand = |x: f32| sys::HAND.set(Some((x as i32, y as i32)));
+            hand(x);
+            c.mouse = (x, y);
+            assert_eq!(c.press(&now), None);
+            c.pulls = Some(Pick::Turn);
+            hand(x + way * pet::ROUND / 4.0);
+            c.pulling(&now);
+            // What is in front goes with the hand.
+            assert!((c.spin - (-way * TAU / 4.0).rem_euclid(TAU)).abs() < 0.05 && c.moving(), "{way} {}", c.spin);
+            c.pulls = None;
+            (0..120).for_each(|_| c.turn_back(1.0 / 60.0));
+            assert!(c.spin == 0.0 && !c.moving(), "{way} {}", c.spin);
+        }
+        sys::HAND.set(None);
     }
     /// The photographs are one click further, page by page, and it is the same way back.
     #[test]

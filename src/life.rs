@@ -202,6 +202,8 @@ enum Body {
 
 /// So many seconds a toy stays out, counted from when your hand let go of it.
 const STAYS: f32 = 60.0;
+/// One on the end of your hand goes sooner when you do not play with it: the hand lies still, or is busy far from the bar.
+const IDLES: f32 = 15.0;
 
 /// A toy that is out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -222,6 +224,8 @@ pub struct Ball {
     rest: f32,
     /// Seconds since a toy that follows the pointer moved.
     still: f32,
+    /// Seconds in which your hand has not played with it.
+    idle: f32,
     /// How often it has frightened the cat.
     scares: u32,
     /// What drives the mouse.
@@ -237,7 +241,7 @@ impl Ball {
     }
     /// How much of it is there: in the end it fades.
     pub fn there(&self) -> f32 {
-        ((STAYS - self.age) / 0.5).clamp(0.0, 1.0)
+        ((STAYS - self.age).min(IDLES - self.idle) / 0.5).clamp(0.0, 1.0)
     }
 }
 
@@ -248,6 +252,8 @@ struct Hand {
     twice: f32,
     /// Strokes of the brush.
     brush: f32,
+    /// Seconds for which it still counts as moving over the fur.
+    goes: f32,
     /// How long it has been still in front of its nose, and seconds until that is interesting again.
     still: f32,
     nosy: f32,
@@ -376,6 +382,8 @@ pub struct Cat {
     bye: Option<&'static [Skit]>,
     dice: Dice,
     hand: Hand,
+    /// What it was doing when you began to stroke it, and for how long. It stays like that, and enjoys it.
+    basks: Option<(Act, f32)>,
     napping: bool,
     /// Sung to sleep: only you can wake it.
     pub lulled: bool,
@@ -492,6 +500,7 @@ impl Cat {
             bye: None,
             dice: Dice::new(seed),
             hand: Hand::default(),
+            basks: None,
             napping: false,
             lulled: false,
             beds: false,
@@ -663,7 +672,47 @@ impl Cat {
             self.act = a;
             self.t = 0.0;
         }
+        self.basks = self.basks.filter(|_| a == Act::Purr);
         self.left = time;
+    }
+    /// Your hand is on it. It stays as it is, lying or sitting or on its paws, and likes it.
+    fn basks(&mut self) {
+        let was = (self.act, self.t);
+        self.act(Act::Purr, 1.4);
+        if was.0 != Act::Purr && self.act == Act::Purr {
+            self.basks = skits::basks(was.0).map(|a| (a, if a == was.0 { was.1 } else { 0.0 }));
+        }
+    }
+    /// What it lies, sits or stands like.
+    fn under(&self) -> Act {
+        self.basks.map_or(self.act, |b| b.0)
+    }
+    /// The pose of what it does now, before it flows into it.
+    fn stance(&self) -> Pose {
+        let Some((a, since)) = self.basks else { return pose(self.act, self.t, self.stride) };
+        let p = pose(a, since + self.t, self.stride);
+        let (sway, still) = ((self.t * 2.4).sin(), matches!(a, Act::Sleep | Act::Dream | Act::Upside));
+        let rolled = p.roll.abs() > 0.5;
+        // Up against the hand with its head, unless that is asleep or upside down.
+        let up = if still || rolled { 0.0 } else { 1.0 };
+        Pose {
+            eye: 0.0,
+            glad: 1.0,
+            head_a: p.head_a + sway * if still { 0.035 } else if rolled { 0.07 } else { 0.11 },
+            head_y: p.head_y - up * (1.8 + (self.t * 1.7).sin() * 0.7),
+            nod: p.nod - 0.16 * up,
+            hip_r: p.hip_r + (self.t * 4.4).sin() * 0.22,
+            wag: p.wag.max(if still { 0.08 } else { 0.2 }),
+            ear_l: p.ear_l + 0.10 + 0.05 * sway,
+            ear_r: p.ear_r + 0.10 - 0.05 * sway,
+            ..p
+        }
+    }
+    /// Is this point, in units and seen from its paws, on its fur?
+    fn below_hand(&self, dx: f32, dy: f32) -> bool {
+        // One that lies stretched out is longer than it is high.
+        let long = matches!(self.under(), Act::Side | Act::Dream | Act::Belly | Act::Upside | Act::Sprawl | Act::Flop | Act::Chin);
+        dx.abs() < if long { 46.0 } else { 34.0 } && (if long { -66.0 } else { -95.0 }..2.0).contains(&dy)
     }
     /// There, and nothing else after that.
     fn go(&mut self, x: f32, run: bool, then: Act, time: f32) {
@@ -1163,7 +1212,7 @@ impl Cat {
             self.scene(skits::BRUSHED, 1.0);
         } else if self.act != Act::Purr && self.hand.brush > 1.0 {
             self.plan.clear();
-            self.act(Act::Purr, 1.4);
+            self.basks();
         } else if self.act == Act::Purr {
             self.left = self.left.max(1.0);
         }
@@ -1698,7 +1747,7 @@ impl Cat {
                     }
                     return true;
                 }
-                let b = Ball { kind: Toy::Feather, x, y, vx: 0.0, vy: 0.0, roll: 0.0, held: false, fun: 40.0, age: 0.0, way: 1.0, rest: 0.0, still: 0.0, scares: 0, works: Works::new(1.0) };
+                let b = Ball { kind: Toy::Feather, x, y, vx: 0.0, vy: 0.0, roll: 0.0, held: false, fun: 40.0, age: 0.0, way: 1.0, rest: 0.0, still: 0.0, idle: 0.0, scares: 0, works: Works::new(1.0) };
                 self.stalk(w, h, b)
             }
             Kind::Bird => {
@@ -2060,6 +2109,7 @@ impl Cat {
             way: if v.0 < 0.0 { -1.0 } else { 1.0 },
             rest: 0.0,
             still: 0.0,
+            idle: 0.0,
             scares: self.game.knew,
             works: Works::new(v.0),
         });
@@ -2082,7 +2132,8 @@ impl Cat {
         self.itch -= dt;
         self.alone -= dt * self.mind.itchy() * (1.0 - 0.5 * self.mind.whims.fill);
         self.shyness -= dt;
-        self.ages(dt);
+        self.stands(dt, true);
+        self.declines();
         let wild = matches!(self.body, Body::Air { .. }) || matches!(self.act, Act::Run | Act::Hop | Act::Pounce | Act::Box | Act::Swipe | Act::Kick | Act::Catch | Act::Spin | Act::Skid);
         if !self.deep() {
             self.mind.live(dt, self.awake(), wild, s.idle < 60.0);
@@ -2563,7 +2614,7 @@ impl Cat {
             (self.shows, self.left) = (false, 0.0);
             self.puts_off();
             self.plan.clear();
-            return self.act(Act::Purr, 1.4);
+            return self.basks();
         }
         if !self.awake() && self.plan.is_empty() {
             self.left = self.left.max(1.0);
@@ -2676,8 +2727,8 @@ impl Cat {
             self.mind.whims.soothe(dt * 0.04);
             self.puts_off();
             self.plan.clear();
-            self.shows = false;
-            self.act(Act::Purr, 1.4);
+            (self.shows, self.napping) = (false, false);
+            self.basks();
         }
         if self.low && self.rise {
             return self.ascend(dt, w, g, h);
@@ -2700,9 +2751,17 @@ impl Cat {
             // Then what stands there and should not.
         } else if self.trip.is_none() && self.left <= 0.0 {
             if self.act == Act::Purr && self.plan.is_empty() {
-                self.scene(skits::PETTED, 1.0);
+                // Mostly it just goes on lying there. Now and then it has something to say to that, but not one that you have stroked in its sleep.
+                match self.basks.take() {
+                    Some((a, since)) if self.dice.roll() < if matches!(a, Act::Sleep | Act::Dream | Act::Upside) { 2.0 } else if matches!(a, Act::Sit | Act::Stand) { 0.6 } else { 0.85 } => {
+                        let (t, time) = (since + self.t, self.dice.between(5.0, 11.0));
+                        self.act(a, time);
+                        self.t = t;
+                    }
+                    _ => self.scene(skits::PETTED, 1.0),
+                }
             }
-            if !self.follow(w, g, h) {
+            if self.left <= 0.0 && !self.follow(w, g, h) {
                 self.shows = false;
                 // It has done what it was about.
                 self.urge = None;
@@ -3581,7 +3640,7 @@ impl Cat {
         let (cx, cy) = (self.x, self.y);
         let Some(b) = &mut self.ball else { return };
         b.age = if b.held { 0.0 } else { b.age + dt };
-        if b.age >= STAYS {
+        if b.age >= STAYS || b.idle >= IDLES {
             return self.put_away();
         }
         let (left, right) = w.room().map_or((w.left, w.right), |d| (d.x0, d.x1));
@@ -3605,6 +3664,9 @@ impl Cat {
                 b.roll = (b.vx * 0.0011 / h.s).clamp(-0.9, 0.9);
             }
             b.still = if (b.x - was.0).hypot(b.y - was.1) > 0.6 { 0.0 } else { b.still + dt };
+            // The toy does not get higher than that, and a hand up there does something else.
+            let far = s.pointer.1 < low - 330.0 * w.k;
+            b.idle = if far || b.still > 0.0 { b.idle + dt } else { 0.0 };
             b.fun = 40.0;
             // Hit in the middle of a leap.
             if self.breath > 0.0 && paws.is_some_and(|p| (p.0 - b.x).hypot(p.1 - b.y) < 26.0 * h.s) && self.struck <= 0.0 {
@@ -3661,8 +3723,15 @@ impl Cat {
             _ => b.roll += b.vx * dt / r,
         }
     }
-    /// Its time is over. In the middle of the game the cat wonders where it is.
-    fn put_away(&mut self) {
+    /// Nobody can see it: its time goes by all the same.
+    pub(super) fn lies(&mut self, dt: f32) {
+        if let Some(b) = self.ball.as_mut().filter(|b| !b.held) {
+            b.age += dt;
+        }
+        self.ball.take_if(|b| b.age >= STAYS);
+    }
+    /// Its time is over, or you have clicked it away. In the middle of the game the cat wonders where it is.
+    pub fn put_away(&mut self) {
         let Some(b) = self.ball.take() else { return };
         let plays = b.fun > 0.0 && self.game.off != Some(b.kind) && !self.done && !self.lost && !self.temper.spent() && self.temper.feels() != Feels::Furious;
         if plays && self.plan.is_empty() && self.awake() && !self.held() && !self.leaving {
@@ -3725,7 +3794,9 @@ impl Cat {
         // Along the fur or against it, and how quickly.
         let (px, py) = ((s.pointer.0 - self.x) / h.s, (s.pointer.1 - self.y) / h.s);
         let way = (s.pointer.0 - self.pointer.0) / h.s;
-        let fair = px.abs() < 34.0 && (-95.0..2.0).contains(&py) && self.body == Body::Rest && !self.low && !self.hushed && !self.leaving && hand.enough <= 0.0;
+        let on = self.below_hand(px, py);
+        let hand = &mut self.hand;
+        let fair = on && self.body == Body::Rest && !self.low && !self.hushed && !self.leaving && hand.enough <= 0.0;
         let fair = fair && matches!(self.act, Act::Purr | Act::Sit | Act::Stand | Act::Loaf | Act::Sphinx | Act::Chin | Act::Proud | Act::Blep | Act::Tilt | Act::Listen);
         if fair && !self.ball.is_some_and(|b| b.kind.led()) {
             hand.against = (hand.against + (way * self.faces).clamp(-30.0, 30.0)).max(0.0);
@@ -3788,11 +3859,13 @@ impl Cat {
         let (dx, dy) = ((s.pointer.0 - self.x) / h.s, (s.pointer.1 - self.y) / h.s);
         let moved = (s.pointer.0 - self.pointer.0).hypot(s.pointer.1 - self.pointer.1) / h.s;
         self.pointer = s.pointer;
-        let on = dx.abs() < 34.0 && (-95.0..2.0).contains(&dy);
+        let on = self.below_hand(dx, dy);
         let on = on && !self.low && !self.ball.is_some_and(|b| b.kind.led());
         self.hushed &= on;
         self.petted = if on && !self.hushed && self.body == Body::Rest { (self.petted + moved.min(30.0) / 170.0).min(1.6) } else { self.petted };
-        self.petted = (self.petted - dt * 0.55).max(0.0);
+        // It feels a slow hand, too, as long as that goes on.
+        self.hand.goes = if on && moved > 0.0 { 0.12 } else { self.hand.goes - dt };
+        self.petted = (self.petted + if on && self.hand.goes > 0.0 { dt * 0.1 } else { dt * -0.55 }).clamp(0.0, 1.6);
         // Look at the pointer, if it is near.
         let far = dx.hypot(dy + 55.0);
         let watching = matches!(self.act, Act::Sit | Act::Stand | Act::Loaf | Act::Sphinx | Act::Beg | Act::Peek | Act::Crouch | Act::Dangle);
@@ -3811,7 +3884,7 @@ impl Cat {
             (f32::NAN, f32::NAN)
         };
         let k = 1.0 - (-dt * 9.0).exp();
-        let own = pose(self.act, self.t, self.stride);
+        let own = self.stance();
         let (tx, ty) = if to.0.is_nan() { (own.turn, own.nod) } else { to };
         self.glance = (tx - self.gaze.0).abs() + (ty - self.gaze.1).abs();
         self.gaze.0 += (tx - self.gaze.0) * k;
@@ -3829,7 +3902,7 @@ impl Cat {
         let mut to = match self.act {
             Act::Fall => falling(self.t, self.near),
             Act::Land if lands => landing(self.t, self.impact, (self.slide.abs() / 420.0).min(1.0)),
-            a => pose(a, self.t, self.stride),
+            _ => self.stance(),
         };
         if self.act != Act::Fall {
             self.twist = (self.twist - dt * 14.0).max(0.0);
@@ -3990,7 +4063,8 @@ impl Cat {
             }
             Act::Purr => {
                 self.puff = 0.45;
-                self.mote(Bit::Heart, (head + wide * 22.0, -86.0), (wide * 8.0, -20.0), 11.0, 1.2, h);
+                let up = self.shape.head_y - 29.0;
+                self.mote(Bit::Heart, (head + wide * 22.0, up), (wide * 8.0, -20.0), 11.0, 1.2, h);
             }
             Act::Flat => {
                 self.puff = 0.35;
@@ -4825,6 +4899,10 @@ mod tests {
             assert!(seen.contains(&Act::Purr) != most && seen.contains(&Act::Hiss) == most, "{seen:?}");
             // Later it does, and then all is forgiven much sooner than by itself.
             run(&mut c, &w, &QUIET, &FAR, 45.0, |_| {});
+            // In front of the bar nobody can stroke it.
+            while c.body != Body::Rest || c.low {
+                run(&mut c, &w, &QUIET, &FAR, 0.5, |_| {});
+            }
             let was = c.temper.cross;
             c.act(Act::Sit, 9.0);
             c.plan.clear();
@@ -4950,6 +5028,47 @@ mod tests {
             c.step(1.0 / 60.0, &w, &H, &s);
         }
         assert_eq!(c.act, Act::Purr);
+    }
+    /// Whatever it lies like, it goes on lying like that below your hand, and afterwards.
+    #[test]
+    fn stroked_it_stays_as_it_is() {
+        let w = sample();
+        for act in [Act::Loaf, Act::Sphinx, Act::Chin, Act::Side, Act::Sprawl, Act::Sleep, Act::Upside, Act::Stand, Act::Sit] {
+            let mut stays = 0;
+            for seed in 0..8 {
+                let mut c = sitting(&w, &QUIET);
+                (0..seed).for_each(|_| _ = c.dice.roll());
+                c.act(act, 60.0);
+                run(&mut c, &w, &QUIET, &FAR, 1.5, |_| {});
+                assert_eq!(c.act, act);
+                let was = c.shape;
+                let mut purrs = false;
+                for i in 0..150 {
+                    let s = Sense { pointer: (c.x + (i as f32 * 0.4).sin() * 16.0 * H.s, c.y - 18.0 * H.s), ..FAR };
+                    c.step(1.0 / 60.0, &w, &QUIET, &s);
+                    purrs |= c.act == Act::Purr;
+                    let p = c.shape;
+                    let off = [(p.hip_x, was.hip_x), (p.hip_y, was.hip_y), (p.chest_y, was.chest_y), (p.head_x, was.head_x), (p.head_y, was.head_y), (p.fn_x, was.fn_x)];
+                    assert!(off.iter().all(|(a, b)| (a - b).abs() < 5.0) && (p.roll - was.roll).abs() < 0.3, "{act:?} {off:?}");
+                }
+                assert!(purrs && c.act == Act::Purr && c.shape.glad > 0.8 && c.shape.eye < 0.2, "{act:?} {:?}", c.act);
+                run(&mut c, &w, &QUIET, &FAR, 3.0, |_| {});
+                stays += (c.act == act) as u32;
+            }
+            // Now and then it gets up to thank you, but not out of its sleep.
+            assert!(stays >= if matches!(act, Act::Sleep | Act::Upside) { 8 } else { 3 }, "{act:?} {stays}");
+        }
+    }
+    #[test]
+    fn a_slow_hand_is_felt_and_one_that_rests_is_not() {
+        let w = sample();
+        // Units in a second.
+        for (speed, purrs) in [(55.0, true), (0.0, false)] {
+            let mut c = sitting(&w, &QUIET);
+            c.act(Act::Loaf, 60.0);
+            let seen = led(&mut c, &w, &QUIET, 4.0, |c, t| (c.x + ((t * speed / 40.0).fract() * -36.0 + 18.0) * c.faces * H.s, c.y - 20.0 * H.s));
+            assert_eq!(seen.contains(&Act::Purr), purrs, "{speed} {seen:?}");
+        }
     }
     #[test]
     fn it_plays_with_yarn_until_it_has_had_enough() {
@@ -5517,7 +5636,8 @@ mod tests {
             for toy in Toy::ALL.into_iter().filter(|t| *t != Toy::Fish) {
                 let mut c = Cat::new(&w, &H, 77);
                 c.give(toy, (900.0, 900.0), (120.0, -100.0));
-                run(&mut c, &w, &H, &FAR, STAYS - 1.0, |_| {});
+                // Nobody plays with the ones on the end of your hand here.
+                run(&mut c, &w, &H, &FAR, if toy.led() { IDLES } else { STAYS } - 1.0, |_| {});
                 assert!(c.ball.is_some_and(|b| b.there() == 1.0), "{toy:?} is gone too early");
                 if !toy.led() {
                     // Your hand takes it, however long, and then it begins again.
@@ -5534,6 +5654,37 @@ mod tests {
                 run(&mut c, &w, &H, &FAR, 1.1, |c| fades |= c.ball.is_some_and(|b| b.there() < 0.5));
                 assert!(fades && c.ball.is_none(), "{toy:?} is still there");
             }
+        }
+    }
+    /// As long as your hand plays, one on the end of it has the whole minute.
+    #[test]
+    fn a_hand_that_plays_keeps_its_toy() {
+        let w = sample();
+        for toy in [Toy::Feather, Toy::Laser] {
+            let mut c = Cat::new(&w, &H, 77);
+            c.give(toy, (900.0, 900.0), (0.0, 0.0));
+            let mut gone = 0.0;
+            for i in 0..60 * 70 {
+                let a = i as f32 / 60.0;
+                c.step(1.0 / 60.0, &w, &H, &Sense { pointer: (900.0 + (a * 1.3).sin() * 200.0, 900.0), ..FAR });
+                if c.ball.is_none() {
+                    gone = a;
+                    break;
+                }
+            }
+            assert!((STAYS - 1.0..STAYS + 1.0).contains(&gone), "{toy:?} {gone}");
+        }
+    }
+    #[test]
+    fn a_toy_goes_as_well_when_nobody_can_see_it() {
+        let w = sample();
+        for toy in Toy::ALL {
+            let mut c = Cat::new(&w, &H, 77);
+            c.give(toy, (900.0, 900.0), (0.0, 0.0));
+            c.ages(STAYS - 1.0);
+            assert!(c.ball.is_some(), "{toy:?}");
+            c.ages(1.5);
+            assert!(c.ball.is_none(), "{toy:?}");
         }
     }
     #[test]
