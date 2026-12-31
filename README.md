@@ -26,7 +26,7 @@ stroke or lift it, wait until it is on top again.
 
 On the bar of Smooth and on the taskbar of Windows it passes behind the icons of the apps, and now and then it dives behind one of them, tail last. Sometimes it looks over an icon and
 ducks when the pointer comes near; sometimes it is gone altogether, and only a *meow* may tell you where. Point at its icon and out it
-runs. Clicks go to the app as always. Settings, *Hides behind app icons*, turns it off; then it walks in front of them.
+runs. Clicks go to the app as always.
 
 In its corner it has a cushion, soft and low in front, with the print of a paw. When the cat comes near, it comes up on an island of Smooth
 or the taskbar of Windows. If Smooth has no island in that corner, one comes up for it, and goes when the cat is away or
@@ -154,8 +154,8 @@ sits, looks, washes or yawns, but goes nowhere.
 ## Visitors
 
 Every few minutes somebody drops by: a mouse to chase, a butterfly (at night a firefly) that may sit on its nose, a bird,
-a ladybug, soap bubbles that the pointer can burst too, a ball of yarn or a fish. They never catch a click. Settings,
-*Visitors drop by*, turns this off; *Visitor* on the card of the cat invites one at once.
+a ladybug, soap bubbles that the pointer can burst too, a ball of yarn or a fish. They never catch a click. *Visitor* on the card
+of the cat invites one at once.
 
 The cat does not always do the same about them. Each one can go three ways, and never the same way twice in a row (`Kind::manners` in `src/guests.rs`):
 
@@ -183,7 +183,7 @@ unless the cat shakes itself. A cat without hair can only arch its back.
 
 Now and then a glass of water or a plant in its pot stands on the bar. The cat looks at you and pushes it, a little
 further each time, until it breaks: right there, or over the front of the bar. A click on the cat in time saves it.
-*Knocks it over* in the expressions asks for one at once, and it goes together with *Visitors drop by*.
+*Knocks it over* in the expressions asks for one at once.
 
 Sixteen of them are famous cats of the internet: the one that spins, the one whose mouth goes pop, the crying one, *Huh?*, the
 one that is happy, the one that nods to the music, the grumpy one, the one that is yelled at, the side eye, the polite smile,
@@ -223,7 +223,7 @@ It lives like a real cat, only three times as fast, and it sleeps less than one,
   with a wash, a game of its own, a walk or what it was asking you for. Only when it has to go out it does not stop for a toy (`puts_off` in `src/life.rs`).
 - **Hungry or thirsty**: it asks you, and in between it goes to where the bowl always stands, sniffs, and looks at you.
 - **After a meal**: every second or third time it runs off the screen on the left a few minutes later to relieve itself, and is back within half a minute. Meanwhile a small bubble in that corner tells you what it is doing. There is nothing for you to clean up.
-- A kitten is hungry sooner and sleeps more, and so does a lazy cat. Its card says when it is sleepy or asleep.
+- A kitten is hungry sooner and sleeps more, and so does a lazy cat. Its card says when it is sleepy or asleep, and a moon on it shows how sleepy, from 50 of 100 on. Asleep it wanes.
 
 ## A mind of its own
 
@@ -292,9 +292,7 @@ among the toys. The beach ball rolls, and the roly-poly doll always gets up agai
 
 ## With Smooth
 
-Any Smooth will do, as it is. Settings, *Follow Smooth*: the cat comes when the bar opens and goes when it closes. Without
-the cat Catio only looks once a second whether there is a Smooth; it starts with Windows for that. Start Catio by hand
-while there is no Smooth and the cat stays until one has come and gone.
+Any Smooth will do, as it is: the cat lives on its islands as it does on the taskbar, whether the bar is open or not.
 
 A Smooth that knows add-ons can start and stop the cat itself: `catio --plug` writes `addons\catio.toml` into its folder.
 Its islands also dip when the cat lands on them.

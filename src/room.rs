@@ -76,12 +76,8 @@ pub enum Do {
     Cat(crate::breed::Who),
     Right(bool),
     Mood(Mood),
-    Hunts(bool),
-    Guests(bool),
     Autostart(bool),
     Nest(bool),
-    Hides(bool),
-    Follow(bool),
     Care(bool),
     /// Show me around once more.
     Guide,

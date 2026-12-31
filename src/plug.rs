@@ -8,10 +8,6 @@ fn smooth_home() -> Option<PathBuf> {
 fn file() -> Option<PathBuf> {
     smooth_home().map(|h| h.join("addons").join("catio.toml"))
 }
-/// Whether Smooth has ever run here.
-pub fn possible() -> bool {
-    smooth_home().is_some_and(|h| h.is_dir())
-}
 
 fn text(exe: &Path) -> String {
     // A literal string of TOML: backslashes stay what they are.

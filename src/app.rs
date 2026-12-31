@@ -9,7 +9,6 @@ use crate::coin::{self, Coins};
 use crate::config::{self, Config};
 use crate::diary::{tall, Diary};
 use crate::faces::{self, Faces};
-use crate::follow::{Say, Watch};
 use crate::guests::{self, Kind};
 use crate::guide::{Guide, Lessons, Show, Sight, Step, STOPS};
 use crate::heap::Heap;
@@ -258,13 +257,12 @@ pub struct App {
     alone: Option<Instant>,
     /// Which way the thread of the yarn lies.
     pull: f32,
-    /// The cat says goodbye. Then the program ends, or waits for the next Smooth.
+    /// The cat says goodbye. Then the program ends, or waits until it is back from the park.
     leaving: Option<Instant>,
-    watch: Watch,
     rounds: Rounds,
     /// It is old enough for what one can cook, as far as anybody has noticed.
     cooks: bool,
-    /// No cat, only somebody who looks for Smooth.
+    /// No cat here: it is in the park.
     away: bool,
     ends: bool,
     quit: bool,
@@ -354,7 +352,6 @@ impl App {
             alone: None,
             pull: 1.0,
             leaving: None,
-            watch: Watch::default(),
             rounds: Rounds::new(),
             cooks: false,
             away: false,
@@ -439,10 +436,9 @@ impl App {
         self.kept = Instant::now();
         self.cat.enter(&self.world, &h);
     }
-    /// It is wanted, whether Smooth is there or not.
+    /// It is wanted here.
     fn fetch(&mut self) {
         self.call_home();
-        self.watch.asked = true;
         if self.leaving.take().is_some() {
             self.cat.stay();
         }
@@ -453,7 +449,6 @@ impl App {
     /// The others in the park see it go.
     fn call_home(&mut self) {
         if std::mem::take(&mut self.out) {
-            self.watch.asked = true;
             self.park.call_home(false);
         }
     }
@@ -809,8 +804,6 @@ impl App {
         let at = sys::pointer();
         let at = (at.0 as f32, at.1 as f32);
         if self.away && !matches!(p, Close | Quit | Park) && !(self.out && matches!(p, Set(_))) {
-            // It is wanted, Smooth or not.
-            self.watch.asked = true;
             self.appear();
         }
         if self.chooses() && matches!(p, Fold | Close) {
@@ -1303,18 +1296,7 @@ impl App {
             Do::Cat(who) => (c.breed, c.coat) = who,
             Do::Right(r) => c.right = r,
             Do::Mood(m) => c.mood = m,
-            Do::Hunts(h) => c.hunts = h,
-            Do::Guests(g) => {
-                c.guests = g;
-                if let Some(v) = self.cat.guest.as_mut().filter(|_| !g) {
-                    v.flee(self.cat.x);
-                }
-                if let Some(i) = self.cat.ware.as_mut().filter(|_| !g) {
-                    i.off = true;
-                }
-            }
             Do::Nest(n) => c.nest = n,
-            Do::Hides(n) => c.hides = n,
             Do::Care(on) => {
                 c.care = on;
                 if !on {
@@ -1328,15 +1310,6 @@ impl App {
             }
             Do::Autostart(on) => return sys::set_autostart(on),
             Do::Update => return update::press(self.plugin),
-            Do::Follow(f) => {
-                c.follow = f;
-                if f && !sys::autostart() {
-                    // Somebody has to be there to see Smooth come.
-                    sys::set_autostart(true);
-                }
-                // You are playing with it right now.
-                self.watch.asked = true;
-            }
             Do::Lang(l) => c.lang = l,
             Do::Close => return self.close(),
             Do::Guide => {
@@ -1472,10 +1445,6 @@ impl App {
             self.cat.ages(since);
             self.card.frame(since.min(0.1), &self.world, &known(&self.cfg, &self.cat, &self.kitchen, &self.room, &self.purse));
             self.tell(since);
-            // Only a bar that can be seen is worth coming for, and from the park it comes when you call.
-            if !self.out && self.watch.step(sys::smooth().is_some() && sys::bar_window().is_some(), false, since) == Say::Come {
-                self.appear();
-            }
             return;
         }
         if self.chooses() {
@@ -1493,7 +1462,6 @@ impl App {
         }
         let every = if self.cat.pace() > 30.0 { 100 } else { 400 };
         if now - self.looked > Duration::from_millis(every) {
-            let since = (now - self.looked).as_secs_f32();
             self.looked = now;
             self.look();
             self.cat.mind.hour = sys::hour();
@@ -1503,9 +1471,6 @@ impl App {
             self.cat.diary.dawn(sys::today());
             if self.kept.elapsed() > Duration::from_secs(120) {
                 self.remember();
-            }
-            if self.cfg.follow && !self.plugin && self.watch.step(sys::smooth().is_some(), true, since) == Say::Go {
-                self.farewell(false);
             }
         }
         let h = self.habits();
@@ -1786,7 +1751,7 @@ impl App {
     /// Where the cat can hide. Nobody asks for it in vain. `bare`: the screen without the room, for the paw.
     fn see_icons(&mut self, bare: &World) {
         let bar = !self.world.islands.is_empty() || self.world.base - self.world.floor >= 1.0;
-        let hides = self.cfg.hides && self.world.room().is_none() && bar;
+        let hides = self.world.room().is_none() && bar;
         let want = if self.away && !self.out || self.world.covered {
             Want::Nothing
         } else if !hides || self.out {
@@ -2010,7 +1975,7 @@ fn mop(c: &Cat) -> f32 {
     ((0.55 - c.needs.fur) / 0.55).max(0.0)
 }
 fn habits(c: &Config, w: &World, young: f32) -> Habits {
-    Habits { s: config::SIZE * tall(young) * w.k / 100.0, home_right: c.right, mood: c.mood, hunts: c.hunts, kind: crate::skits::habits(c.who()), guests: c.guests, hides: c.hides }
+    Habits { s: config::SIZE * tall(young) * w.k / 100.0, home_right: c.right, mood: c.mood, hunts: true, kind: crate::skits::habits(c.who()), guests: true, hides: true }
 }
 
 fn register() -> Result<()> {
@@ -2045,8 +2010,6 @@ pub fn run(plugin: bool, what: Option<usize>) -> Result<()> {
         let mut app = App::new(plugin)?;
         if let Some(what) = what {
             app.greet(if what == SETTINGS { card::Kind::Settings } else { card::Kind::Care });
-        } else if app.cfg.follow && !plugin && app.room.is_none() && sys::smooth().is_none() {
-            app.away = true;
         }
         APP.set(Some(app));
         // Ordinary timers are far too coarse for sixty pictures a second.
@@ -3147,13 +3110,13 @@ toured = yes");
         a.tend(card::Pick::Settings);
         go(&mut a, 0.6);
         assert!(a.card.is(card::Kind::Settings) && a.room.is_none());
-        let (was, hides) = (a.cfg.hides, card::Pick::Set(crate::prefs::Item::Hides));
-        a.tend(hides);
-        over(&mut a, hides);
+        let (was, nest) = (a.cfg.nest, card::Pick::Set(crate::prefs::Item::Nest));
+        a.tend(nest);
+        over(&mut a, nest);
         go(&mut a, 0.8);
-        assert!(a.cfg.hides != was && a.card.is(card::Kind::Settings) && a.room.is_none());
+        assert!(a.cfg.nest != was && a.card.is(card::Kind::Settings) && a.room.is_none());
         photo("02-settings", &a);
-        a.tend(hides);
+        a.tend(nest);
         // Its name, letter by letter.
         a.cfg.name.clear();
         a.tend(card::Pick::Close);

@@ -1602,7 +1602,7 @@ impl Card {
         shot("stove-coin-dark", Kind::Stove, &few, None, None, true, false, None)?;
         shot("stove-over", Kind::Stove, &few, Some(6), None, false, true, None)?;
         shot("fridge-over-dark", Kind::Fridge, &few, None, Some(7), true, false, None)?;
-        shot("settings", Kind::Settings, &few, Some(14), None, false, true, None)?;
+        shot("settings", Kind::Settings, &few, Some(10), None, false, true, None)?;
         for (kind, name) in [(Kind::Care, "care"), (Kind::Info, "info"), (Kind::Breeds, "breeds"), (Kind::Dress, "dress")] {
             shot(&format!("{name}-kitten"), kind, &few, None, None, false, true, None)?;
         }
@@ -2386,8 +2386,7 @@ fn says(p: Pick, kind: Kind, now: &Now) -> Option<(String, String)> {
         Pick::Breeds => of(t("Another cat", "Đổi mèo"), ""),
         Pick::Turn if kind == Kind::Info => of(t("Pull it to turn it round", "Kéo để xoay mèo"), ""),
         Pick::Breed(_) | Pick::Coat(_) | Pick::Turn | Pick::Raise(_) | Pick::Adopt => None,
-        Pick::Set(i) => prefs::hint(i).and_then(|h| of(prefs::name(i, now.vi), t(h.0, h.1))),
-        Pick::Close => None,
+        Pick::Set(_) | Pick::Close => None,
     }
 }
 /// Minutes until it is old enough for what one can cook.

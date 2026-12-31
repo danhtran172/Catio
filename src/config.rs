@@ -21,17 +21,10 @@ pub struct Config {
     pub coat: usize,
     pub right: bool,
     pub mood: Mood,
-    pub hunts: bool,
-    /// Now and then somebody drops by.
-    pub guests: bool,
     /// A cushion in its corner while it is near.
     pub nest: bool,
-    /// Behind the icons of the apps, not in front of them.
-    pub hides: bool,
     /// You look after it. If not, it only lives here: nothing changes for it, and there is no food, no clothes and no coins.
     pub care: bool,
-    /// Out while Smooth runs, away without it.
-    pub follow: bool,
     /// Vietnamese until you choose another, whatever Windows speaks.
     pub lang: Lang,
     /// The window with the breeds has been shown once.
@@ -50,12 +43,8 @@ impl Default for Config {
             coat: 0,
             right: true,
             mood: Mood::Normal,
-            hunts: true,
-            guests: true,
             nest: true,
-            hides: true,
             care: true,
-            follow: false,
             lang: Lang::Vi,
             met: false,
             wear: BARE,
@@ -73,7 +62,7 @@ pub fn test() {
     let yours = Config::load();
     TEST.store(true, Relaxed);
     if !dir().join("settings.txt").exists() {
-        Config { name: "Test".into(), right: !yours.right, follow: false, met: true, ..yours }.save();
+        Config { name: "Test".into(), right: !yours.right, met: true, ..yours }.save();
     }
 }
 
@@ -98,12 +87,8 @@ impl Config {
                 "coat" => who.1 = v,
                 "corner" => c.right = v != "left",
                 "mood" => c.mood = MOODS.iter().find(|m| m.0 == v).map_or(c.mood, |m| m.1),
-                "hunts" => c.hunts = v != "no",
-                "visitors" => c.guests = v != "no",
                 "cushion" => c.nest = v != "no",
-                "hides" => c.hides = v != "no",
                 "care" => c.care = v != "no",
-                "follow" => c.follow = v == "yes",
                 "language" => c.lang = if v == "en" { Lang::En } else { Lang::Vi },
                 "met" => c.met = v == "yes",
                 "colours" => v.split_whitespace().for_each(|w| c.wear.read(w, false)),
@@ -124,18 +109,14 @@ impl Config {
     pub fn write(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         format!(
-            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\nhunts = {}\nvisitors = {}\ncushion = {}\nhides = {}\ncare = {}\nfollow = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n",
+            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\ncushion = {}\ncare = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n",
             self.name,
             breed::BREEDS[self.breed].id,
             breed::of(self.who()).id,
             if self.right { "right" } else { "left" },
             MOODS.iter().find(|m| m.1 == self.mood).map_or("normal", |m| m.0),
-            yes(self.hunts),
-            yes(self.guests),
             yes(self.nest),
-            yes(self.hides),
             yes(self.care),
-            yes(self.follow),
             if self.lang == Lang::Vi { "vi" } else { "en" },
             yes(self.met),
             self.wear.write_dyes(),
@@ -226,12 +207,8 @@ mod tests {
             coat: 2,
             right: false,
             mood: Mood::Lively,
-            hunts: false,
-            guests: false,
             nest: false,
-            hides: false,
             care: false,
-            follow: true,
             lang: Lang::En,
             met: true,
             wear,
@@ -246,6 +223,8 @@ mod tests {
         assert_eq!(Config::parse("language = auto").lang, Lang::Vi);
         // From before there was only one size.
         assert_eq!(Config::parse("size = 32"), Config::default());
+        // From before it always hunted, hid and had visitors, when it could follow Smooth.
+        assert_eq!(Config::parse("hunts = no\nvisitors = no\nhides = no\nfollow = yes"), Config::default());
         // From before there were coats.
         assert_eq!(Config::parse("breed = calico").who(), breed::find("moggy", "calico"));
     }

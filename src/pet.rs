@@ -26,8 +26,9 @@ pub struct Facts {
     stats: [(String, &'static str); 2],
     /// How full it is, how much it has drunk and how agile it is, of 100.
     needs: [u32; 3],
-    /// How sleepy it is, of 100, as long as it is awake.
-    sleepy: Option<u32>,
+    /// How sleepy it is, of 100. Asleep that goes down.
+    sleepy: u32,
+    asleep: bool,
     /// What it says, and whether it asks for something.
     says: String,
     asks: bool,
@@ -54,8 +55,8 @@ pub const WET: [u32; 2] = [0x2f78ad, 0x4088b4];
 pub const AGILE: [u32; 2] = [0x94508a, 0xa0649a];
 /// What runs low is red, and that too is deeper on the dark card.
 const LOW: [u32; 2] = [paw::ASKS, 0xcf5a48];
-/// The moon comes up when it is sleepy enough, at the right of its paw: more than this, of 100.
-pub const SLEEPY: u32 = 70;
+/// The moon is up as long as it is this sleepy, of 100, at the right of its paw: before it goes to bed, and in its sleep until it has slept most of that off.
+pub const SLEEPY: u32 = 50;
 const NIGHT: [u32; 2] = [0x5f6cc0, 0x7480cc];
 const MOON: (f32, f32, f32) = (BOND.x + BOND.w - 21.0, BOND.y + BOND.h / 2.0, 17.0);
 /// Where one takes hold of the cat to turn it round, and how far the hand goes for once round.
@@ -129,6 +130,9 @@ fn since(hours: f64, vi: bool) -> String {
 }
 
 impl Facts {
+    fn moon(&self) -> bool {
+        self.raised && self.sleepy >= SLEEPY
+    }
     pub fn of(now: &Now) -> Facts {
         let vi = now.vi;
         let t = |en: &'static str, viet: &'static str| if vi { viet } else { en };
@@ -155,7 +159,8 @@ impl Facts {
                 None => t("cat age", "tuổi mèo"),
             })],
             needs: now.needs.map(|n| (n * 100.0).round().clamp(0.0, 100.0) as u32),
-            sleepy: (now.cfg.care && !now.asleep).then(|| (now.sleepy * 100.0).round().clamp(0.0, 100.0) as u32),
+            sleepy: (now.sleepy * 100.0).round().clamp(0.0, 100.0) as u32,
+            asleep: now.asleep,
             says: if asks {
                 format!("{} {}", t("Meow! Needs", "Meo! Cần"), needs.join(", "))
             } else if !now.cfg.care {
@@ -221,9 +226,14 @@ pub fn hint(x: f32, y: f32, f: &Facts, vi: bool) -> Option<(Box2, String, String
         };
         return of(column(i), &format!("{what}: {}/100", f.needs[i]), &line);
     }
-    if let Some(s) = f.sleepy.filter(|s| *s > SLEEPY && moon().has(x, y)) {
-        let line = if s as f32 >= DROWSY * 100.0 { t("It wants no games now, and will go to bed soon", "Mèo hết muốn chơi, sắp đi ngủ") } else { t("Bedtime is near", "Sắp tới giờ ngủ rồi") };
-        return of(moon(), &format!("{}: {s}/100", t("Sleepy", "Buồn ngủ")), line);
+    if f.moon() && moon().has(x, y) {
+        let line = match f.sleepy {
+            _ if f.asleep => t("Goes down while it sleeps", "Đang ngủ nên giảm dần"),
+            s if s as f32 >= DROWSY * 100.0 => t("It wants no games now, and will go to bed soon", "Mèo hết muốn chơi, sắp đi ngủ"),
+            71.. => t("Bedtime is near", "Sắp tới giờ ngủ rồi"),
+            _ => t("It stays up for a while yet", "Mèo còn thức được một lúc nữa"),
+        };
+        return of(moon(), &format!("{}: {}/100", t("Sleepy", "Buồn ngủ"), f.sleepy), line);
     }
     if stat(0).has(x, y) {
         let line = match f.trend {
@@ -439,13 +449,13 @@ pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young, sp
         });
     }
 
-    if let Some(s) = f.sleepy.filter(|s| *s > SLEEPY) {
+    if f.moon() {
         // The moon, as full as the cat is sleepy.
         let (r, paint) = (moon(), NIGHT[dark as usize]);
         let icon = |pen: &Pen, colour: u32, back: u32| pen.at(MOON.0, MOON.1, 0.95, |pen| glyphs::paint(pen, Glyph::Nap, 0.0, 0.0, colour, back));
         pen.oval(MOON.0, MOON.1, MOON.2, MOON.2, ink(c.track));
         icon(pen, c.dim, c.track);
-        let high = r.h * s as f32 / 100.0;
+        let high = r.h * f.sleepy as f32 / 100.0;
         pen.within(bx(r.x, r.bottom() - high, r.w, high), |pen| {
             pen.oval(MOON.0, MOON.1, MOON.2, MOON.2, ink(paint));
             icon(pen, if dark { c.text } else { 0xffffff }, paint);
@@ -506,7 +516,8 @@ mod tests {
             ripe: false,
             stats: std::array::from_fn(|_| (String::new(), "")),
             needs: [72, 30, 40],
-            sleepy: Some(40),
+            sleepy: 40,
+            asleep: false,
             says: String::new(),
             asks: false,
             level: String::new(),
@@ -520,12 +531,15 @@ mod tests {
         assert_eq!([stat(0), stat(1), BOND].map(|r| hint(r.x + 5.0, r.y + 5.0, &on, true).unwrap().2), ["Đang giữ cân", "Mỗi giờ bên nhau là một tháng tuổi", "Càng thân, mèo càng siêng tìm xu và cho vuốt lâu hơn"]);
         assert_eq!(hint(BOND.x + 90.0, BOND.y + 5.0, &on, false).unwrap().1, ": 47/100");
         assert_eq!(hint(5.0 + stat(0).x, 5.0 + stat(0).y, &Facts { trend: -1, ..on.clone() }, false).unwrap().2, "Losing weight");
-        // The moon is only there for one that is sleepy, and awake.
+        // The moon is only there for one that is sleepy, awake or not.
         let m = moon();
-        let sleepy = |s: Option<u32>| hint(m.x + 5.0, m.y + 15.0, &Facts { sleepy: s, ..on.clone() }, false).map(|h| (h.1, h.2));
-        assert_eq!([Some(40), Some(70), None].map(sleepy), [None, None, None]);
-        assert_eq!(sleepy(Some(71)), Some(("Sleepy: 71/100".into(), "Bedtime is near".into())));
-        assert_eq!(sleepy(Some(90)).unwrap().1, "It wants no games now, and will go to bed soon");
+        let moon = |sleepy: u32, asleep: bool| hint(m.x + 5.0, m.y + 15.0, &Facts { sleepy, asleep, ..on.clone() }, false).map(|h| (h.1, h.2));
+        assert_eq!([(49, false), (49, true)].map(|(s, a)| moon(s, a)), [None, None]);
+        assert_eq!(moon(50, false), Some(("Sleepy: 50/100".into(), "It stays up for a while yet".into())));
+        assert_eq!(moon(71, false).unwrap().1, "Bedtime is near");
+        assert_eq!(moon(90, false).unwrap().1, "It wants no games now, and will go to bed soon");
+        assert_eq!([50, 83].map(|s| moon(s, true).unwrap()), [50, 83].map(|s| (format!("Sleepy: {s}/100"), "Goes down while it sleeps".into())));
+        assert_eq!(hint(m.x + 5.0, m.y + 15.0, &Facts { sleepy: 90, ..off.clone() }, false), None);
         let small = Facts { grows: Some((true, 150)), ..on.clone() };
         let half = Facts { grows: Some((false, 40)), ..on.clone() };
         let r = stat(1);

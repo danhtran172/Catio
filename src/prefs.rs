@@ -2,11 +2,9 @@
 use crate::config::{Config, Lang};
 use crate::life::Mood;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen};
-use crate::plug;
 use crate::room::{Colours, Do, FONT, ICONS, YARN};
 use crate::sys;
 use crate::update::{self, State, Version, Why};
-use std::sync::OnceLock;
 
 /// What a click there does. A switch goes to the other side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,12 +12,8 @@ pub enum Item {
     Right(bool),
     Mood(Mood),
     Lang(Lang),
-    Hunts,
-    Guests,
     Nest,
-    Hides,
     Autostart,
-    Follow,
     /// To be shown around once more.
     Guide,
     /// Which version it is, and whether there is a newer one.
@@ -32,11 +26,7 @@ pub enum Item {
 pub struct Prefs {
     right: bool,
     mood: Mood,
-    hunts: bool,
-    guests: bool,
     nest: bool,
-    hides: bool,
-    follow: bool,
     autostart: bool,
     care: bool,
     news: State,
@@ -59,15 +49,7 @@ const MEANS: [(&str, &str); 4] = [
 const KEPT: (&str, &str) = ("Turn it on again and all is as you left it.", "Bật lại thì mọi thứ y như lúc bạn tắt.");
 const SAY: f32 = 17.0;
 
-/// Only where Smooth has ever run is there anything to follow.
-fn smooth() -> bool {
-    static IS: OnceLock<bool> = OnceLock::new();
-    *IS.get_or_init(plug::possible)
-}
-fn switches() -> &'static [Item] {
-    let all = &[Item::Hunts, Item::Hides, Item::Nest, Item::Guests, Item::Autostart, Item::Follow];
-    &all[..if smooth() { 6 } else { 5 }]
-}
+const SWITCHES: [Item; 2] = [Item::Nest, Item::Autostart];
 fn choices() -> [Vec<Item>; 3] {
     [
         [false, true].map(Item::Right).to_vec(),
@@ -81,7 +63,7 @@ pub fn high() -> f32 {
 }
 /// How far down the switch for the care is, below all the others, the way back to the guide and the version.
 fn care() -> f32 {
-    CHOICES * ROW + 2.0 * GAP + (switches().len() + 2) as f32 * LINE
+    CHOICES * ROW + 2.0 * GAP + (SWITCHES.len() + 2) as f32 * LINE
 }
 /// The bar behind the choices of a row.
 fn bar(i: usize, x: f32, y: f32, wide: f32) -> Box2 {
@@ -97,13 +79,13 @@ pub fn spots(x: f32, y: f32, wide: f32) -> Vec<(Box2, Item)> {
     }
     to.push((bx(x, y + care(), wide, LINE), Item::Care));
     let y = y + CHOICES * ROW + GAP;
-    to.extend(switches().iter().chain([&Item::Guide, &Item::Update]).enumerate().map(|(i, what)| (bx(x, y + i as f32 * LINE, wide, LINE), *what)));
+    to.extend(SWITCHES.iter().chain([&Item::Guide, &Item::Update]).enumerate().map(|(i, what)| (bx(x, y + i as f32 * LINE, wide, LINE), *what)));
     to
 }
 
 impl Prefs {
     pub fn of(c: &Config) -> Prefs {
-        Prefs { right: c.right, mood: c.mood, hunts: c.hunts, guests: c.guests, nest: c.nest, hides: c.hides, follow: c.follow, autostart: sys::autostart(), care: c.care, news: update::state() }
+        Prefs { right: c.right, mood: c.mood, nest: c.nest, autostart: sys::autostart(), care: c.care, news: update::state() }
     }
     /// What has to change for this click.
     pub fn to(&self, i: Item) -> Do {
@@ -111,12 +93,8 @@ impl Prefs {
             Item::Right(r) => Do::Right(r),
             Item::Mood(m) => Do::Mood(m),
             Item::Lang(l) => Do::Lang(l),
-            Item::Hunts => Do::Hunts(!self.hunts),
-            Item::Guests => Do::Guests(!self.guests),
             Item::Nest => Do::Nest(!self.nest),
-            Item::Hides => Do::Hides(!self.hides),
             Item::Autostart => Do::Autostart(!self.autostart),
-            Item::Follow => Do::Follow(!self.follow),
             Item::Guide => Do::Guide,
             Item::Update => Do::Update,
             Item::Care => Do::Care(!self.care),
@@ -127,12 +105,8 @@ impl Prefs {
             Item::Right(r) => self.right == r,
             Item::Mood(m) => self.mood == m,
             Item::Lang(l) => vi == (l == Lang::Vi),
-            Item::Hunts => self.hunts,
-            Item::Guests => self.guests,
             Item::Nest => self.nest,
-            Item::Hides => self.hides,
             Item::Autostart => self.autostart,
-            Item::Follow => self.follow,
             Item::Guide | Item::Update => false,
             Item::Care => self.care,
         }
@@ -221,12 +195,8 @@ pub fn name(i: Item, vi: bool) -> &'static str {
         Item::Mood(Mood::Lively) => ("Lively", "Nghịch"),
         Item::Lang(Lang::Vi) => ("Tiếng Việt", "Tiếng Việt"),
         Item::Lang(Lang::En) => ("English", "English"),
-        Item::Hunts => ("Hunts the pointer", "Rình con trỏ chuột"),
-        Item::Guests => ("Visitors drop by", "Khách ghé bất ngờ"),
         Item::Nest => ("Cushion in its corner", "Ổ nệm ở góc ngồi"),
-        Item::Hides => ("Hides behind app icons", "Trốn sau icon app"),
         Item::Autostart => ("Start with Windows", "Mở cùng Windows"),
-        Item::Follow => ("Follow Smooth", "Đi theo Smooth"),
         Item::Guide => ("See the guide again", "Xem lại hướng dẫn"),
         Item::Update => ("New versions", "Bản mới"),
         Item::Care => ("Look after the cat", "Chế độ nuôi mèo"),
@@ -237,15 +207,6 @@ pub fn name(i: Item, vi: bool) -> &'static str {
         en
     }
 }
-/// What its name does not say.
-pub fn hint(i: Item) -> Option<(&'static str, &'static str)> {
-    Some(match i {
-        Item::Hunts => ("It stalks the pointer and pounces. Your clicks still work", "Mèo rình rồi vồ con trỏ. Bạn vẫn bấm chuột bình thường"),
-        Item::Hides => ("Off: it walks in front of the icons", "Tắt thì mèo đi trước mặt các icon"),
-        Item::Follow => ("It comes when the bar of Smooth opens and goes when it closes", "Mèo ra khi thanh Smooth mở, đi khi thanh tắt"),
-        _ => return None,
-    })
-}
 
 #[cfg(test)]
 mod tests {
@@ -255,7 +216,7 @@ mod tests {
     fn a_click_changes_what_it_says_and_nothing_twice() {
         let c = Config::default();
         let p = Prefs::of(&c);
-        assert_eq!((p.to(Item::Hunts), p.to(Item::Follow), p.to(Item::Right(false))), (Do::Hunts(false), Do::Follow(true), Do::Right(false)));
+        assert_eq!((p.to(Item::Nest), p.to(Item::Right(false))), (Do::Nest(false), Do::Right(false)));
         assert_eq!((p.to(Item::Care), Prefs::of(&Config { care: false, ..c }).to(Item::Care)), (Do::Care(false), Do::Care(true)));
         // Of every choice exactly one is on.
         for of in choices() {

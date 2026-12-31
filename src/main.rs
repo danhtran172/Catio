@@ -18,7 +18,6 @@ mod diary;
 mod diorama;
 mod dress;
 mod faces;
-mod follow;
 mod glyphs;
 mod goods;
 mod guests;
