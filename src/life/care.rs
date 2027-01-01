@@ -98,12 +98,10 @@ pub struct Care {
     pub laid: Option<(f32, u32)>,
     /// So long it shows you what it has brought.
     pub(super) shows: f32,
-    /// The highest level of its affection up to now.
-    best: Option<u32>,
 }
 impl Default for Care {
     fn default() -> Care {
-        Care { back: vec![], kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, later: [None; 2], refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0, best: None }
+        Care { back: vec![], kept: None, after: None, think: 1.0, asks: 30.0, vain: 0, asking: None, errand: None, relieves: false, at: None, came: 0.0, had: 0.0, later: [None; 2], refuses: None, you: 0.0, snatched: 0.0, hair: 1.0, born: (1.0, 1.0), due: None, since: 0.0, load: None, laid: None, shows: 0.0 }
     }
 }
 
@@ -195,9 +193,8 @@ impl Cat {
     }
     /// What it keeps while the program is not there, besides its mind.
     pub fn write_care(&self) -> String {
-        let best = self.care.best.map_or(String::new(), |b| format!("best = {b}\n"));
         let needs = self.care.kept.as_ref().map_or(&self.needs, |k| &k.needs);
-        format!("{}{}cross = {:.3}\nglad = {:.3}\n{best}", needs.write(), self.diary.write(), self.temper.cross, self.temper.glad)
+        format!("{}{}cross = {:.3}\nglad = {:.3}\n", needs.write(), self.diary.write(), self.temper.cross, self.temper.glad)
     }
     pub fn read_care(&mut self, text: &str) {
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
@@ -207,7 +204,6 @@ impl Cat {
             match (k, part) {
                 ("cross", Some(v)) => self.temper.cross = v,
                 ("glad", Some(v)) => self.temper.glad = v,
-                ("best", _) => self.care.best = v.parse().ok().map(|n: u32| n.min(Level::Family as u32)),
                 _ => {}
             }
         }
@@ -233,15 +229,6 @@ impl Cat {
     pub fn zeal(&self) -> f32 {
         let worries = self.temper.moody() || self.needs.starving() || self.needs.thirst() >= PARCHED;
         if worries { 0.0 } else { crate::purse::zeal(self.mind.bond.level()) * self.needs.quick() }
-    }
-    /// So many levels fonder of you than it has ever been. Only once for each of them.
-    pub fn warms(&mut self) -> u32 {
-        let now = self.mind.bond.level() as u32;
-        // One that you had before anybody counted begins where it is.
-        let best = self.care.best.get_or_insert(now);
-        let more = now.saturating_sub(*best);
-        *best += more;
-        more
     }
     /// It has something for you, and you are there.
     pub(super) fn may_bring(&self, w: &World, s: &Sense) -> bool {
@@ -1585,24 +1572,6 @@ mod tests {
         assert!(until(&mut c, &w, &hand, 3.0, |c| c.care.laid.is_some()).is_some());
     }
     #[test]
-    fn it_warms_to_you_once_for_every_level() {
-        let (mut c, _) = cat(2);
-        // An old friend gets nothing for what has been.
-        c.mind.bond = crate::bond::Bond::of(65.0);
-        assert_eq!(c.warms(), 0);
-        c.mind.bond = crate::bond::Bond::of(81.0);
-        assert_eq!((c.warms(), c.warms()), (1, 0));
-        c.mind.bond = crate::bond::Bond::of(30.0);
-        assert_eq!(c.warms(), 0);
-        // Not even after a night without power.
-        let (mut d, _) = cat(3);
-        d.read_care(&c.write_care());
-        d.mind.bond = crate::bond::Bond::of(81.0);
-        assert_eq!(d.warms(), 0);
-        d.mind.bond = crate::bond::Bond::of(100.0);
-        assert_eq!(d.warms(), 1);
-    }
-    #[test]
     fn with_worries_it_looks_for_nothing() {
         let (mut c, w) = cat(2);
         assert_eq!(c.zeal(), 0.75);
@@ -1632,7 +1601,7 @@ mod tests {
         for seed in 1..10 {
             let (mut c, w) = cat(seed);
             let mut p = crate::purse::Purse::default();
-            p.cheer(1);
+            p.heap();
             c.care.due = p.due();
             match seed % 3 {
                 0 => {}
@@ -1652,7 +1621,7 @@ mod tests {
                 assert!(c.deep() && c.act == Act::Sleep && c.x == x && c.care.laid.is_none() && c.guest.is_none(), "{seed} {:?} {}", c.act, c.x - x);
             }
             let all = p.due().unwrap();
-            assert!(all >= 3 * crate::clock::PILE, "{all}");
+            assert!(all > 2 * crate::clock::PILE, "{all}");
             c.poke();
             let mut fed = None;
             for _ in 0..600 * 20 {
@@ -1690,7 +1659,6 @@ mod tests {
                         c.mind.bond = crate::bond::Bond::of(points);
                         (c.needs.full, c.needs.wet, c.needs.fur) = (0.9, 0.9, 1.0);
                         p.live(0.05, c.zeal(), c.deep());
-                        p.cheer(c.warms());
                         c.care.due = p.due();
                         if i % 200 == 0 {
                             c.comb(1.0, &H);

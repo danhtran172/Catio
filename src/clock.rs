@@ -142,8 +142,8 @@ pub const FINDS: f32 = 30.0 * MINUTE;
 pub const FEW: u32 = 3;
 /// As agile as can be it finds them so much faster. If it is not at all, it is as fast as ever.
 pub const FASTER: f32 = 1.5;
-/// A whole pile of them: after so long with you, and whenever it is fonder of you than it ever was. That is most of what there is, and the prices go by it.
-pub const TOGETHER: f32 = 1.0 * HOUR;
+/// A whole pile of them: after so long with you.
+pub const TOGETHER: f32 = 2.0 * HOUR;
 pub const PILE: u32 = 20;
 /// What it brings on its birthday: every year on the day it came to you, by the calendar. Nobody tells you before.
 pub const PARTY: u32 = 200;
@@ -152,9 +152,11 @@ pub const PILES: usize = 3;
 /// There is one to win at the stove that often, and so much it is worth.
 pub const BAKES: f32 = 20.0 * MINUTE;
 pub const TREAT: u32 = 2;
-/// Nobody comes by more than that in an hour, whatever they do: it is 37 at the very most, with a cat that is as fond of you and as agile as can be and every one from the stove.
-/// Whoever turns the numbers above has to look at this one. What is more than that, and no present, did not come from the cat: see `Purse::honest`.
+/// Nobody comes by more than that in an hour, whatever they do: it is 27 at the very most, and was 37 until 0.2.7, when there was a whole pile every hour, with a cat that is as fond of you and as agile as can be and every one from the stove.
+/// It counts for all the hours there have been, so it must not go below what those brought. Whoever turns the numbers above has to look at this one. What is more than that, and no present, did not come from the cat: see `Purse::honest`.
 pub const HOURLY: u32 = 40;
+/// Whoever is caught with more loses one in so many of the coins that are left.
+pub const FINE: u32 = 5;
 /// It waits that long for an occasion to bring them. Then it goes and gets them, and is gone from and to.
 pub const PUTS_OFF: f32 = 2.0 * MINUTE;
 pub const FETCHES: (f32, f32) = (5.0, 8.0);

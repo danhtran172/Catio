@@ -408,7 +408,7 @@ pub const BALL: &[Skit] = &[
 const ROLY: &[Prop] = &[Prop::Doll];
 const BEACH: &[Prop] = &[Prop::Ball];
 /// The ball that hangs from the tree.
-pub const BOB: &[Skit] = &[(2.0, &[Face(1.0), Do(Act::Box, 3.0), Do(Act::Tilt, 2.0)]), (1.0, &[Face(1.0), Do(Act::Crouch, 0.8), Do(Act::Box, 2.4), Do(Act::Hiss, 1.0), Do(Act::Box, 1.4)])];
+pub static BOB: &[Skit] = &[(2.0, &[Face(1.0), Do(Act::Box, 3.0), Do(Act::Tilt, 2.0)]), (1.0, &[Face(1.0), Do(Act::Crouch, 0.8), Do(Act::Box, 2.4), Do(Act::Hiss, 1.0), Do(Act::Box, 1.4)])];
 
 // What you do to it.
 pub const POKED: &[Skit] = &[

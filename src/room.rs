@@ -84,8 +84,8 @@ pub enum Do {
     /// The new version, or a look whether there is one.
     Update,
     Lang(Lang),
-    /// The code was right: from now on the hidden breed is there.
-    Bunny,
+    /// The code in the settings is complete: see what it brings.
+    Redeem,
 }
 
 pub struct Colours {

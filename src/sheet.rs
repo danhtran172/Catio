@@ -760,7 +760,7 @@ pub fn young(dir: &str) -> Result<()> {
             }
         })?;
     }
-    png(&format!("{dir}/young-worn.png"), 1500, 1080, 1.0, Some(0x93c2b4), |pen| {
+    png(&format!("{dir}/young-worn.png"), 1500, 1250, 1.0, Some(0x93c2b4), |pen| {
         for i in 0..crate::dress::MANY {
             let mut wear = BARE;
             wear.wear(crate::dress::slot(i), Some(i));

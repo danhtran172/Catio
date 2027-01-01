@@ -210,7 +210,7 @@ const AT_EDGE: [(f32, Move); 1] = [(60.0, m(Act::Peek))];
 
 /// What two do together. The first one stands at the left, unless they need the room on that side. The last line goes on until they part.
 type Duo = &'static [(f32, Move, Move)];
-const FOND: [Duo; 4] = [
+static FOND: [Duo; 4] = [
     // Nose to nose, and then head to head.
     &[
         (1.8, m(Act::Sniff).go(8.0), m(Act::Sniff).go(8.0)),
@@ -241,7 +241,7 @@ const FOND: [Duo; 4] = [
         (9.0, m(Act::Vibe).you().bit(Note), m(Act::Vibe).you()),
     ],
 ];
-const PLAY: [Duo; 4] = [
+static PLAY: [Duo; 4] = [
     // You are it! And now the other way round.
     &[
         (1.2, m(Act::Crouch), m(Act::Tilt).say(WHAT)),
@@ -281,7 +281,7 @@ const PLAY: [Duo; 4] = [
         (9.0, m(Act::Sphinx), m(Act::Side)),
     ],
 ];
-const CROSS: [Duo; 3] = [
+static CROSS: [Duo; 3] = [
     // Until one of them runs.
     &[
         (1.6, m(Act::SideEye), m(Act::Grumpy)),
@@ -310,7 +310,7 @@ const CROSS: [Duo; 3] = [
         (9.0, m(Act::Loaf).away(), m(Act::Tail).away().bit(Huff)),
     ],
 ];
-const POLITE: [Duo; 3] = [
+static POLITE: [Duo; 3] = [
     // Who are you?
     &[
         (2.2, m(Act::Sniff).go(8.0), m(Act::Sniff).go(8.0)),
@@ -334,7 +334,7 @@ const POLITE: [Duo; 3] = [
     ],
 ];
 #[cfg(test)]
-const DUOS: [&[Duo]; 4] = [&FOND, &PLAY, &CROSS, &POLITE];
+static DUOS: [&[Duo]; 4] = [&FOND, &PLAY, &CROSS, &POLITE];
 
 /// What they think of each other, from -1 to 1. It stays the same for ever, and both know.
 fn liking(a: &Visitor, b: &Visitor) -> f32 {

@@ -4,7 +4,7 @@ use crate::clock::DISH_STAYS;
 use crate::goods::{self, Good};
 use crate::layer::Layer;
 use crate::life::{Dish, Fill};
-use crate::pantry::{Food, Goes, Pantry};
+use crate::pantry::{Craft, Food, Goes, Pantry};
 use crate::pen::{Ink, Studio};
 use crate::world::World;
 use std::rc::Rc;
@@ -44,6 +44,7 @@ struct Hand {
 pub struct Kitchen {
     pub pantry: Pantry,
     pub goes: Goes,
+    pub craft: Craft,
     bowls: [Layer; 2],
     shown: [Option<(i32, i32, Fill, i32, i32)>; 2],
     /// How high above the bar the bowls still are, and how fast they fall.
@@ -58,6 +59,7 @@ impl Kitchen {
         Ok(Kitchen {
             pantry: Pantry::default(),
             goes: Goes::default(),
+            craft: Craft::default(),
             bowls: [layer(w!("Catio bowl"))?, layer(w!("Catio water"))?],
             shown: [None; 2],
             drop: [(0.0, 0.0); 2],
@@ -204,12 +206,13 @@ impl Kitchen {
         if let Some(Held::Bowl(Fill::Food(f))) = self.held() {
             p.put(f, 1);
         }
-        p.write() + &self.goes.write()
+        p.write() + &self.goes.write() + &self.craft.write()
     }
     pub fn read(&mut self, text: &str) {
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
             self.pantry.read(k, v);
             self.goes.read(k, v);
+            self.craft.read(k, v);
         }
     }
 }
@@ -227,11 +230,12 @@ mod tests {
         let mut a = kitchen();
         a.pantry.put(Food::Tuna, 2);
         a.goes.take(Food::Salmon);
+        a.craft.made(Food::Kibble, 3);
         let mut b = kitchen();
         // An older one has also written where the fridge and the stove stood.
         b.read(&(a.write(None) + "fridge at = 0.5\nstove at = 0.25\n"));
-        assert_eq!((&a.pantry, &a.goes), (&b.pantry, &b.goes));
-        assert_eq!(b.goes.left(Food::Salmon), 0);
+        assert_eq!((&a.pantry, &a.goes, &a.craft), (&b.pantry, &b.goes, &b.craft));
+        assert_eq!((b.goes.left(Food::Salmon), b.craft.hard(Food::Kibble)), (0, 1));
     }
     #[test]
     fn only_what_was_put_down_is_gone() {

@@ -31,6 +31,7 @@ mod layer;
 mod life;
 mod mind;
 mod nest;
+mod notice;
 mod pantry;
 mod park;
 mod paw;
@@ -142,6 +143,7 @@ fn main() {
             .and_then(|_| coin::Coins::draw(&args[1]))
             .and_then(|_| heap::Heap::draw(&args[1]))
             .and_then(|_| tip::Tip::draw(&args[1]))
+            .and_then(|_| notice::Card::draw(&args[1]))
             .and_then(|_| guide::Guide::draw(&args[1])),
         "--draw" if args.get(2).is_some_and(|a| a == "tricks") => room::Room::tricks(&args[1], &args[3..]).and_then(|_| tune::draw(&args[1])),
         "--draw" if args.get(2).is_some_and(|a| a == "goods") => diorama::goods(&args[1]),

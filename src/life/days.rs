@@ -14,16 +14,16 @@ struct Who {
     games: u32,
     /// Minutes between two throws of a toy.
     plays: u32,
-    /// How likely each part of what there is to win is won, as measured in `qte`.
+    /// How likely each part of what there is to win is won, once the games are as hard as they get for somebody like that: measured by `how_hard_it_is` in `qte`.
     skill: [f32; 6],
     /// Only this, if there is any.
     only: Option<Food>,
     /// Minutes between two bowls that nobody has asked for.
     spoils: Option<u32>,
 }
-const CLUMSY: Who = Who { name: "clumsy", looks: 120, games: 3, plays: 60, skill: [0.73, 0.45, 0.62, 0.56, 0.47, 0.23], only: None, spoils: None };
-const FAIR: Who = Who { name: "fair", looks: 60, games: 4, plays: 30, skill: [0.96, 0.82, 0.94, 0.93, 0.94, 0.75], only: None, spoils: None };
-const KEEN: Who = Who { name: "keen", looks: 15, games: 9, plays: 15, skill: [1.0, 1.0, 1.0, 1.0, 0.96, 0.98], only: None, spoils: None };
+const CLUMSY: Who = Who { name: "clumsy", looks: 120, games: 3, plays: 60, skill: [0.50, 0.51, 0.50, 0.50, 0.45, 0.39], only: None, spoils: None };
+const FAIR: Who = Who { name: "fair", looks: 60, games: 4, plays: 30, skill: [0.62, 0.53, 0.54, 0.52, 0.50, 0.51], only: None, spoils: None };
+const KEEN: Who = Who { name: "keen", looks: 15, games: 9, plays: 15, skill: [0.99, 1.0, 0.99, 0.96, 0.95, 0.93], only: None, spoils: None };
 
 #[derive(Default, Debug)]
 struct Sum {
@@ -105,7 +105,6 @@ fn days(who: &Who, seed: u64, hours: u32, months: f64) -> Sum {
         c.step(STEP, &w, &h, &Sense { pointer: (400.0, 300.0), idle: 2.0, night: false });
         g.live(STEP);
         purse.live(STEP, c.zeal(), c.deep());
-        purse.cheer(c.warms());
         c.care.due = purse.due();
         if let Some((x, n)) = c.care.laid.take() {
             purse.lay(x / w.right, n, &[]);
@@ -281,8 +280,8 @@ fn everybody_gets_along() {
         assert!(s.starved == 0.0 && s.hungry < 0.05 && (1.5..2.5).contains(&s.shape), "{s:?}");
         // It gets good fish now and then, but neither salmon only nor fish only: there is more than one thing on the menu.
         assert!((1.2..2.4).contains(&all) && s.meals[4] + s.meals[5] < 0.75 * all && s.meals[5] < 0.5 * all && s.meals.iter().filter(|m| **m > 0.0).count() >= 3, "{s:?}");
-        // Something simple every hour, most of it for the time together. A birthday is only once a year.
-        assert!((26.0..37.0).contains(&s.coins), "{s:?}");
+        // Something simple every hour, half of it for the time together. A birthday is only once a year.
+        assert!((16.0..27.0).contains(&s.coins), "{s:?}");
     }
     assert!(keen.coins > clumsy.coins && fair.coins > clumsy.coins && fair.agile > clumsy.agile, "{clumsy:?} {fair:?} {keen:?}");
     // Whoever puts a bowl before it all the time has a fat cat.

@@ -14,8 +14,7 @@ Trạng thái: đã duyệt. Cả bốn bước đã có trong code, chưa commi
 |---|---|---|
 | Mèo tha về | 3 xu | Khoảng 30 phút một lần |
 | Bếp | 2 xu | 20 phút mới có một lần |
-| Cứ 1 giờ app chạy | 20 xu | Mèo tha về thành một cọc |
-| Tình cảm lên một mức mới | 20 xu | Mèo tha về thành một cọc, mỗi mức một lần cho mỗi con |
+| Cứ 2 giờ app chạy | 20 xu | Mèo tha về thành một cọc |
 | Sinh nhật mèo (ẩn) | 200 xu | Mỗi năm một lần, đúng ngày đón mèo về, tính theo lịch ngoài đời chứ không theo tuổi mèo. Hôm đó không mở app thì lần mở sau vẫn có. Mèo lẳng lặng tha về một cọc, không chỗ nào trong app báo trước |
 | Lần đầu có catcoin | 30 xu | Một lần, đủ mua một món rẻ. Người đang dùng bản cũ cũng được |
 
@@ -40,7 +39,7 @@ Về tới nơi, nó ngậm xu đi lại gần con trỏ, thả xuống thanh, n
 
 **Đồng hồ đứng yên** khi app tắt, mèo đói hoặc khát hẳn, đang cọc, hoặc đã có 3 cọc xu nằm chờ.
 
-**Ngủ sâu** thì mèo nằm yên, không đi lấy xu. Đồng hồ vẫn chạy, xu tìm được và xu mỗi giờ cộng dồn lại. Khi được gọi dậy, lần đi lấy kế tiếp nó tha về tất cả trong một cọc.
+**Ngủ sâu** thì mèo nằm yên, không đi lấy xu. Đồng hồ vẫn chạy, xu tìm được và cọc 20 xu cộng dồn lại. Khi được gọi dậy, lần đi lấy kế tiếp nó tha về tất cả trong một cọc.
 
 Mèo chỉ đi tha khi bạn còn ở máy (chuột hoặc phím trong 60 giây gần nhất), không có app toàn màn hình, và nó không đang bận ăn, xin hay chơi. Chưa đủ điều kiện thì nó đợi, xu không mất.
 
@@ -58,9 +57,9 @@ Mèo chỉ đi tha khi bạn còn ở máy (chuột hoặc phím trong 60 giây 
 - Hụt thì đồng xu vẫn còn cho lượt sau, nhưng lượt nấu đã mất như bình thường.
 - **Tủ lạnh đầy vẫn vào bếp được nếu đang có xu.** Phần ăn dư thì bỏ, thẻ ghi rõ trước khi chơi. Nếu không có luật này, mèo chỉ ăn khoảng một phần mỗi giờ nên tủ luôn đầy và nguồn này gần như không dùng được.
 
-### Vì sao mỗi giờ một cọc
+### Vì sao hai giờ một cọc
 
-Trước đây sinh nhật là mỗi 12 giờ app, ra khoảng 17 xu mỗi giờ, hơn một nửa tổng số xu, và giá món đồ tính theo đó. Từ 30/12/2026 sinh nhật theo lịch ngoài đời, một năm một lần, nên cọc 20 xu chuyển từ mỗi 8 giờ sang mỗi giờ để bù lại. Giá món đồ giữ nguyên. Lúc ngủ sâu không đếm.
+Trước đây sinh nhật là mỗi 12 giờ app, ra khoảng 17 xu mỗi giờ, và cọc 20 xu là mỗi 8 giờ. Từ 30/12/2026 sinh nhật theo lịch ngoài đời, một năm một lần, nên cọc 20 xu chuyển sang mỗi giờ để bù lại. Như vậy mèo đem về 20 xu quá thường, nên từ sau bản 0.2.7 là mỗi 2 giờ, và lên mức tình cảm không còn được xu. Giá món đồ giữ nguyên.
 
 ## Tiêu
 
@@ -120,15 +119,15 @@ Mỗi chỗ trong phòng có thêm bốn kiểu để mua, tổng 36 kiểu, gi�
 
 ### Mất bao lâu
 
-Mua hết trang phục tốn 980 xu, mua hết trang trí tốn 660 xu, tổng 1.640 xu.
+Mua hết trang phục tốn 1.095 xu, mua hết trang trí tốn 660 xu, tổng 1.755 xu.
 
 | Cách chơi, mô phỏng bằng `life/days.rs` từ mức Tin bạn | Xu mỗi giờ | Hết tủ đồ | Hết tất cả |
 |---|---|---|---|
-| Vụng, 2 giờ ghé bếp một lần | 29 | 53 giờ app | 88 giờ app |
-| Bình thường, mỗi giờ một lần | 31 | 49 giờ app | 82 giờ app |
-| Siêng, 15 phút một lần | 32 | 48 giờ app | 80 giờ app |
+| Vụng, 2 giờ ghé bếp một lần | 18 | 59 giờ app | 96 giờ app |
+| Bình thường, mỗi giờ một lần | 20 | 53 giờ app | 86 giờ app |
+| Siêng, 15 phút một lần | 21 | 51 giờ app | 82 giờ app |
 
-Số này đã gồm cọc 20 xu mỗi giờ và mỗi lần lên mức tình cảm, chưa gồm 200 xu sinh nhật mỗi năm.
+Số này đã gồm cọc 20 xu mỗi 2 giờ và 30 xu ban đầu, chưa gồm 200 xu sinh nhật mỗi năm.
 
 ## Giao diện
 
@@ -161,9 +160,19 @@ Số này đã gồm cọc 20 xu mỗi giờ và mỗi lần lên mức tình c�
 | `nest.rs`, `goods.rs`, `kitchen.rs`, `diorama.rs` | Nệm, bát, tủ lạnh, bếp kiểu khác. Hai món đồ đứng |
 | `config.rs` | Đọc và ghi `purse.txt` |
 
-**Lưu:** `purse.txt` là của chủ, dùng chung cho mọi con mèo, cùng kiểu `tên = giá trị` như các file kia. Trong đó có số xu, các đồng hồ, số cọc đang nằm, món đã mua, đồ trang trí đang dùng. Mức tình cảm cao nhất từng đạt nằm trong `care.txt` của từng con. Đồ đang mặc hiện nằm trong `settings.txt`, và chuyển sang file của từng con khi làm phần Đón mèo. Mua xong hoặc nhặt xong là ghi ngay. Dòng nào hỏng thì bỏ qua, không mất các dòng khác.
+**Lưu:** `purse.txt` là của chủ, dùng chung cho mọi con mèo, cùng kiểu `tên = giá trị` như các file kia. Trong đó có số xu, các đồng hồ, số cọc đang nằm, món đã mua, đồ trang trí đang dùng. Đồ đang mặc hiện nằm trong `settings.txt`, và chuyển sang file của từng con khi làm phần Đón mèo. Mua xong hoặc nhặt xong là ghi ngay. Dòng nào hỏng thì bỏ qua, không mất các dòng khác.
 
-File là chữ thường nên ai cũng sửa được, và Cheat Engine sửa được số xu trong bộ nhớ. Từ 01/01/2027 có một phép đối chiếu (`Purse::honest`): số xu đang có cộng số đã tiêu không được hơn `30 xu ban đầu + quà + 40 xu × số giờ app chạy`, giờ đang dở tính tròn một giờ. Quà là 20 xu mỗi mức tình cảm và 200 xu sinh nhật. Phần dư bị trừ ngay, trước cả khi mua được gì; đồ đã mua thì giữ. Người chơi giỏi nhất được khoảng 37 xu mỗi giờ nên không bao giờ bị trừ nhầm. Ví từ bản cũ lấy số giờ của con mèo làm mốc và coi như đã nhận đủ quà tình cảm. Ai sửa luôn số giờ (`played`) trong file thì vẫn qua được.
+File là chữ thường nên ai cũng sửa được, và Cheat Engine sửa được số xu trong bộ nhớ. Từ 01/01/2027 có một phép đối chiếu (`Purse::honest`):
+
+- **Mức cho phép:** 30 xu ban đầu + quà + 40 xu × số giờ app chạy, giờ đang dở tính tròn một giờ. Quà là 200 xu sinh nhật, xu từ mã quà, và 20 xu cho mỗi mức tình cảm đã nhận tới bản 0.2.7. Người chơi giỏi nhất được khoảng 27 xu mỗi giờ. Tới bản 0.2.7 là 37, và phép này tính cả những giờ cũ, nên mức 40 không được hạ xuống.
+- **Đem so:** xu đang có + xu đang nằm trên thanh hoặc mèo chưa tha về + giá mọi món đã mua (`bought`, ghi theo thứ tự mua và giá lúc mua).
+- **Vượt mức thì:** tính lại mức chỉ với những giờ đã trọn. Khóa từng món từ mới mua nhất trở về trước cho tới khi phần còn lại vừa mức. Xu chỉ còn phần lẻ sau khi trừ giá các món giữ lại, rồi mất thêm một phần năm (`FINE`).
+- **Báo cho người chơi:** một thẻ hiện trên đầu mèo, "Tài sản phi pháp đã bị thu hồi", ghi xu phi pháp, tiền phạt và số còn lại, không kể tên từng món (`notice.rs`). Nó ở đó tới khi bấm "Đã hiểu", tắt app rồi mở lại vẫn còn (`notice` trong `purse.txt`). Trong cửa hàng, món bị thu hồi có nhãn "Đã thu hồi" tới khi mua lại (`seized`).
+- **Khóa** là trở lại thành món chưa mua: cởi khỏi mèo, gỡ khỏi phòng, mua lại được bằng xu thật. Món có trong file mà không có trong danh sách mua thì tính là mới nhất.
+- **Ví từ bản cũ** không có thứ tự mua, nên khóa từ đồ trang trí, rồi trang phục, rồi món ăn. Số giờ lấy theo con mèo và nhân 4/3, vì trước đây lúc có app toàn màn hình chỉ đếm được ba phần tư.
+- **Vẫn qua được:** sửa luôn số giờ (`played`), hoặc tua nhanh đồng hồ.
+
+Đổi giá món hay thêm nguồn xu thì xem lại `HOURLY`.
 
 **Mặc đồ đã xong.** Đồ vừa 16 giống ở 5 dáng và mọi tư thế. Mặc đủ ba món thì vẽ một hình trên taskbar mất 2,3 đến 3,4 ms, không mặc gì là 1,3 đến 2,0 ms, xù lông là 11 đến 16 ms. Đo bằng test `how_long`.
 
@@ -195,7 +204,7 @@ Mỗi bước chạy được riêng. Chưa xong bước 3 thì chưa phát hàn
 - Tắt app, ngủ sâu, đói hẳn, đang cọc, đủ 3 cọc: đồng hồ đứng yên.
 - Sống thử nhiều giờ với ba con khác tính: số xu mỗi giờ khớp bảng trên, sai lệch trong khoảng 15%.
 - Cho ăn, vuốt, chải 500 lần không ra xu nào.
-- Mức tình cảm tụt rồi lên lại không được thưởng lần hai.
+- Tình cảm lên mức mới không ra xu nào.
 - Không bao giờ âm xu, không mua được món đã có, mua không đủ xu thì không đổi gì.
 - Mặc thử rồi đóng thẻ: taskbar và file không đổi.
 - Bị xách giữa chừng thì xu vẫn còn cho lần sau.

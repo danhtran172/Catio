@@ -212,6 +212,9 @@ impl Yours {
     pub fn take(&mut self, s: Slot, style: usize) {
         self.0[s as usize] |= 1 << style;
     }
+    pub fn lose(&mut self, s: Slot, style: usize) {
+        self.0[s as usize] &= !(1 << style);
+    }
     /// The ones that were bought, like `wall-stars`.
     pub fn write(&self) -> String {
         let all = Slot::ALL.into_iter().flat_map(|s| (0..s.styles().len()).map(move |i| (s, i)));

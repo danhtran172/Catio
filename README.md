@@ -70,7 +70,8 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - **Cook** at the **stove**. Every food has a little game of its own, about ten seconds long, and all six have one button that says what it does: click it, or press the space bar, at the right moment.
   Kibble: pour while the bag is in the green. Kibble with fish: take the food from the belt and leave the cucumbers. Chicken pâté: cut while the blade is in the green.
   Tuna pâté: hold to pull the lid, and let go in the green. Mackerel: pull at the `!`, never at the `?`. Salmon: press when it leaps into the net, and not when it goes by below.
-  Right in the middle counts twice, and the wrong moment costs a second (`src/qte.rs`). Each food
+  Right in the middle counts twice, and the wrong moment costs a second (`src/qte.rs`).
+  The first time each of them is easy. Get all of it, and the next time that food is harder: quicker, and with less room for the right moment, up to six times. Get nothing at all, and it is a little easier again (`Craft` in `src/pantry.rs`). Each food
   has goes of its own, from three for kibble to one for salmon. Won or lost, a go is used up, and it comes back after 15 minutes for kibble, 30 for kibble with fish, and one, three, five and eight hours for the others up to salmon. So there is always something to eat, and fish is a treat.
 - Point at a food, and beside the card stands how often it is there, when there is one more go, and what a whole portion of it gives, of 100: brown for the stomach, blue against thirst, purple for how agile it gets. The better the food, the more it fills, from 20 for kibble to 50 for salmon. They are the same for every cat. Tins and fish have water in them, dry food makes thirsty, and a bowl of water is 70.
   How soon it is empty again depends on the cat: a sphynx or a kitten is hungry sooner than a Persian, and old cats eat less and drink more (`born` and `aged` in `src/body.rs`).
@@ -83,8 +84,8 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely, and its catcoins wait until it is up again. Only a bowl on the bar does not wait for it.
 - Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about two stomachs too much for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
 - Behind that is something nobody is told: how fit the life of the last hours has made it (`fit` in `src/body.rs`), from how agile it was and how much it ran and walked. One lazy afternoon does nothing. But fed on kibble alone, with nobody to play with, a cat gets chubby in about a day with Catio open, without a single portion too many, and stays there. Good food or a toy now and then keeps it just right, and brings it back. Calm breeds, lazy characters and old cats get fat sooner, large, bare and lively ones later, and a kitten needs a lot of it to grow. One that had to starve saves what it can, and gets fatter of its next meals. The numbers are in `src/clock.rs` (`FORGETS` to `GROWS`), and `cargo test weeks_with -- --ignored --nocapture` shows what comes of them.
-- The **wardrobe** has 56 things to wear, eighteen for each place and two more for the head: from a beanie, a wizard hat or a worn assassin's hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata or a turtle shell on its body.
-  They are modelled in Blender (`art/hats.py`, `art/necks.py`, `art/coats.py`).
+- The **wardrobe** has 63 things to wear, 23 for the head, 18 for the neck and 22 for the body: from a beanie, a wizard hat, a tomato or a worn assassin's hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata, a turtle shell, or the suit of a carrot or a watermelon on its body. The hood and the suit of the carrot belong together: with both on, the leaves are on its head only, and the cat is one whole carrot. And there is weather: a cloud that hangs over its head and rains on it, a suit of clouds, and a tornado that turns round it with leaves in it. That goes on by itself, also while the cat sleeps, and stands still only in the pictures on the cards.
+  They are modelled in Blender (`art/hats.py`, `art/necks.py`, `art/coats.py`, `art/garden.py`, `art/sky.py`).
   The bell is a present, and the others cost from 10 coins for a simple one to 30 for a crown or a spacesuit, once and for all your cats. You start with 30. The card shows the head, the neck and the body: click one for everything there is for it, yours or in the shop.
   There are three pages of it, and the wheel turns them as well.
   Click a thing to see it on the cat on the card, and buy it with the button below. Colours cost nothing.
@@ -92,7 +93,7 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - It brings you **catcoins**. After about half an hour it has found three: it comes back with them in its mouth, puts them down near the pointer and waits. Click them, and they are yours. The more it likes you,
   the quicker it finds them, and it looks for none while it starves or sulks. Three piles wait for you at most, and none ever goes away.
   In deep sleep it fetches nothing. What there would have been meanwhile adds up, and after you have woken it, it brings all of that at once, in one pile.
-  Every hour together, and every time it likes you more than ever before, there are twenty.
+  Every two hours together there are twenty.
   Its birthday is the day it came to you, every year by the calendar and not by its age. What it brings then it does not say.
   Every 20 minutes there is one more thing to win at the stove, worth two: for a game that you finish. The card shows how many you have (`src/purse.rs`).
 - The coin on that card opens the **shop**, and so does the button beside the playroom. At the left is what there is to look for, for the cat and for the room; click a thing and you see it at the right, on the cat or in a picture of your room as it is now. With something for the cat on, the cat goes round, so that you see it from all sides; pull it, and it goes with your hand and stays that way. If the room is open, it stands there meanwhile as well.
@@ -267,6 +268,31 @@ The gear on the card of the cat, or beside the playroom: another cat, its corner
 The first start also makes Catio start with Windows; the switch for that is here.
 
 Start Catio by hand and the card of the cat opens. Started with Windows or by Smooth, only the cat comes.
+
+### Gift codes
+
+A code opens the hidden breed or brings coins. Which codes there are, and what each one brings, is not in the program but in a project at Supabase, so a new code works at once for everybody who has a version
+that asks there (`src/gift.rs`). Catio sends the code and a random number that stands for this computer (`gift.txt`), nothing else, and only when you hand one in. Coins from a code are presents, and every code brings its coins to a purse once.
+
+To set it up, run `supabase/gift.sql` in the SQL editor of the project, and put its address and its *publishable* key into `SERVER` and `KEY` in `src/gift.rs`. The secret key belongs nowhere in here. It is the project of
+QuestLog at the moment; the codes have a schema of their own there, `gift`. New codes are made on
+a small page of its own, which also shows how they are doing and turns them on and off. The page asks for a password. That is set in the SQL editor with `select gift.lock('...');`, only its bcrypt sum is kept, and whoever
+was in has to come in again. Ten wrong ones within an hour from one address, and it has to wait.
+
+The SQL editor can do all of it, too:
+
+```sql
+-- 50 coins for the first 100 computers, until the end of January in Vietnam. It answers with a code that nobody can guess.
+select gift.make('coins', 50, uses => 100, ends => '2027-02-01 00:00+07');
+-- The hidden breed, for everybody and for ever, with a code of your own: 4 to 16 letters and digits.
+select gift.make('bunny', code => 'YOUR CODE');
+-- How they are doing, and one that is over.
+select code, kind, coins, used, uses, ends, active from gift.codes order by id;
+update gift.codes set active = false where code = 'YOURCODE';
+```
+
+Twenty wrong codes within an hour from one address, and it has to wait. Short codes can still be guessed in the long run; those that bring much had better be made up by `gift.make`. `.github/workflows/gifts.yml` asks the project something
+a few times a day, because Supabase pauses free ones that nobody uses. `node tools/gifts.mjs` is such a server on your own computer, page and all, to try things with.
 
 ### New versions
 

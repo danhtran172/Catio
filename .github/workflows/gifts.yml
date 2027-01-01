@@ -1,0 +1,23 @@
+# Supabase puts a free project to sleep after a week in which nearly nobody asked it anything, and then no gift code works.
+# So somebody asks it a few times a day. An empty code is always wrong and is not counted.
+# GitHub stops this by itself after sixty days without a commit; it says so by mail, and one click starts it again.
+name: Gift codes stay awake
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          server=$(sed -n 's/^const SERVER: &str = "\(.*\)";\r*$/\1/p' src/gift.rs)
+          key=$(sed -n 's/^const KEY: &str = "\(.*\)";\r*$/\1/p' src/gift.rs)
+          if [ -z "$server" ]; then echo "There is no server yet."; exit 0; fi
+          said=$(curl -sS --fail-with-body --retry 3 "$server/rest/v1/rpc/redeem" -H "apikey: $key" -H "Content-Type: application/json" \
+            -d '{"p_code":"","p_machine":null,"p_knows":[]}')
+          echo "$said"
+          echo "$said" | grep -q wrong

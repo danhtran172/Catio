@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::diary::{tall, Diary, Photo};
 use crate::dress::{self, Outfit, DYES, MANY, SLOTS, THINGS};
 use crate::faces::{self, Area, RIM};
-use crate::gift::Slip;
+use crate::gift::{Came, Slip};
 use crate::glyphs::{self, Glyph};
 use crate::goods::{self, Good};
 use crate::guide::Side;
@@ -914,6 +914,13 @@ impl Card {
             self.named = Some(n.split_whitespace().collect::<Vec<_>>().join(" "));
         }
     }
+    /// The code that is being handed in, and what came of one.
+    pub fn code(&self) -> String {
+        self.slip.text.clone()
+    }
+    pub fn hear(&mut self, code: &str, came: Came) {
+        self.slip.hear(code, came);
+    }
     /// The new name of the cat, once.
     pub fn named(&mut self) -> Option<String> {
         self.named.take()
@@ -1011,10 +1018,10 @@ impl Card {
             _ => {}
         }
     }
-    /// The game for this food, with a coin in it or without. It is one go less, whatever comes of it. `first`: it waits until you begin.
-    pub fn cook(&mut self, f: Food, coin: bool, first: bool, w: &World) {
+    /// The game for this food, so `hard`, with a coin in it or without. It is one go less, whatever comes of it. `first`: it waits until you begin.
+    pub fn cook(&mut self, f: Food, hard: u32, coin: bool, first: bool, w: &World) {
         self.cash();
-        self.game = Some(if coin { Qte::with_coin(f, &mut self.dice) } else { Qte::new(f, &mut self.dice) });
+        self.game = Some(if coin { Qte::with_coin(f, hard, &mut self.dice) } else { Qte::new(f, hard, &mut self.dice) });
         self.cashed = false;
         (self.patient, self.begun) = (first, false);
         (self.ready, self.over, self.told) = (READY, 0.0, false);
@@ -1198,7 +1205,7 @@ impl Card {
                 self.slip.begin();
                 return None;
             }
-            // Only the right one gets any further.
+            // Once, and not without any.
             Pick::Set(Item::Redeem) if !self.slip.hand_in() => return None,
             Pick::Slide => return None,
             Pick::Wear(slot, Some(i)) if !now.things[i] => {
@@ -1575,8 +1582,12 @@ impl Card {
             let who = if kind == Kind::Meet(false) { (5, 1) } else { now.who };
             let slip = match name.trim_end_matches("-dark") {
                 "settings-code" => Slip { text: "ABCD1234".into(), typing: true, came: None },
-                "settings-wrong" => Slip { typing: true, came: Some(false), ..Slip::default() },
-                "settings-opened" => Slip { came: Some(true), ..Slip::default() },
+                "settings-wrong" => Slip { typing: true, came: Some(Came::Wrong), ..Slip::default() },
+                "settings-opened" => Slip { came: Some(Came::Bunny), ..Slip::default() },
+                "settings-asking" => Slip { text: "ABCD1234".into(), typing: false, came: Some(Came::Asking) },
+                "settings-coins" => Slip { came: Some(Came::Coins(1, 50)), ..Slip::default() },
+                "settings-silent" => Slip { text: "ABCD1234".into(), typing: false, came: Some(Came::Silent) },
+                "settings-slow" => Slip { text: "ABCD1234".into(), typing: false, came: Some(Came::Slow) },
                 _ => Slip::default(),
             };
             let v = View { slip, kid, who, spin: if new { 0.9 } else if name.contains("side") { TAU * 0.75 } else if name.contains("back") { TAU * 0.4 } else { 0.0 }, typing: name.ends_with("names"), picked, tone, buys, ..view(kind, &now, over, focus, dark) };
@@ -1644,7 +1655,7 @@ impl Card {
         }
         shot("settings-who", Kind::Settings, &few, Some(0), None, false, true, None)?;
         shot("settings-dark", Kind::Settings, &few, None, Some(5), true, false, None)?;
-        for name in ["settings-code", "settings-wrong", "settings-opened"] {
+        for name in ["settings-code", "settings-wrong", "settings-opened", "settings-asking", "settings-coins", "settings-silent", "settings-slow"] {
             shot(name, Kind::Settings, &few, None, None, false, true, None)?;
             shot(&format!("{name}-dark"), Kind::Settings, &few, None, None, true, false, None)?;
         }
@@ -1663,18 +1674,18 @@ impl Card {
         for (i, f) in Food::ALL.into_iter().enumerate() {
             // Before it begins, in the middle of it, right after a miss, and done.
             for (n, at) in ["ready", "good", "miss", "full"].into_iter().enumerate() {
-                let mut q = Qte::with_coin(f, &mut dice);
+                let mut q = Qte::with_coin(f, [0, 2, 4, 6][n], &mut dice);
                 q.stage(n);
                 shot(&format!("game-{}-{at}", f.id()), Kind::Game, &few, None, None, (i + n) % 2 == 1, n != 2, Some((&q, if n == 0 { 1.0 } else { 0.0 }, 0.0)))?;
             }
         }
         for (name, won, spills) in [("both", 2, false), ("alone", 0, false), ("spills", 0, true)] {
-            let mut q = Qte::with_coin(Food::Pate, &mut dice);
+            let mut q = Qte::with_coin(Food::Pate, 0, &mut dice);
             (q.won, q.prize, q.spills) = (Some(won), Prize::Won, spills);
             shot(&format!("won-coin-{name}"), Kind::Game, &few, None, None, false, true, Some((&q, 0.0, 0.8)))?;
         }
         for won in 0..3 {
-            let mut q = Qte::new(Food::Pate, &mut dice);
+            let mut q = Qte::new(Food::Pate, 0, &mut dice);
             q.won = Some(won);
             shot(&format!("won-{won}"), Kind::Game, &few, None, None, won == 1, true, Some((&q, 0.0, 0.8)))?;
         }
@@ -2680,18 +2691,20 @@ mod tests {
         write(&mut c, "abc");
         assert!(c.slip == Slip::default() && c.pick(redeem, &now).is_none() && c.slip.typing);
         write(&mut c, "abc");
-        assert!(c.pick(redeem, &now).is_none() && c.slip.came == Some(false));
+        assert_eq!((c.pick(redeem, &now), c.slip.came, c.code()), (Some(Pick::Set(Item::Redeem)), Some(Came::Asking), "ABC".into()));
+        // Nobody can hand it in twice, or write meanwhile.
+        write(&mut c, "d");
+        assert!(c.pick(redeem, &now).is_none() && c.pick(code, &now).is_none() && !c.slip.typing && c.code() == "ABC");
+        c.hear("ABC", Came::Wrong);
         // Escape only ends the writing, and what is written stays.
         write(&mut c, "open");
         assert_eq!((c.key(VK_ESCAPE, &now), c.slip.typing, c.kind), (None, false, Kind::Settings));
         assert!(c.pick(code, &now).is_none());
         write(&mut c, "2027");
         assert_eq!((c.key(VK_SPACE, &now), c.key(VK_RETURN, &now)), (None, Some(Pick::Set(Item::Redeem))));
-        // With the button as well.
-        c.pick(code, &now);
-        write(&mut c, crate::gift::TRIAL);
-        assert_eq!((c.pick(redeem, &now), c.slip.came), (Some(Pick::Set(Item::Redeem)), Some(true)));
-        assert_eq!(Prefs::of(now.cfg).to(Item::Redeem), crate::room::Do::Bunny);
+        c.hear(crate::gift::TRIAL, Came::Bunny);
+        assert_eq!((c.slip.came, c.code()), (Some(Came::Bunny), String::new()));
+        assert_eq!(Prefs::of(now.cfg).to(Item::Redeem), crate::room::Do::Redeem);
         now.cfg = Box::leak(Box::new(Config { bunny: true, ..Config::default() }));
         c.mouse(-9, -9, &now);
         c.pick(at(&c, Pick::Breeds), &now);
@@ -2859,7 +2872,7 @@ mod tests {
             let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
             // Nothing is shown of it: its front window is known already.
             (c.open, c.front) = (true, 0);
-            c.cook(Food::Kibble, false, false, &w);
+            c.cook(Food::Kibble, 0, false, false, &w);
             let mut made = vec![];
             for _ in 0..1500 {
                 if plays {
@@ -2965,7 +2978,7 @@ mod tests {
         let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
         for first in [true, false] {
             (c.open, c.front) = (true, 0);
-            c.cook(Food::Kibble, false, first, &w);
+            c.cook(Food::Kibble, 0, false, first, &w);
             (0..300).for_each(|_| _ = c.work(1.0 / 60.0, &w));
             assert_eq!((c.side(), c.ready > 0.0, c.begun()), (if first { Side::Game } else { Side::Other }, first, false));
             c.tap();
@@ -2974,7 +2987,7 @@ mod tests {
             assert!(c.ready <= 0.0);
         }
         // Whoever skips the explanation does not have to begin it.
-        c.cook(Food::Kibble, false, true, &w);
+        c.cook(Food::Kibble, 0, false, true, &w);
         c.hurry();
         (0..150).for_each(|_| _ = c.work(1.0 / 60.0, &w));
         assert!(c.ready <= 0.0 && !c.begun());
@@ -2998,7 +3011,7 @@ mod tests {
         let now = now("", &p, &g);
         let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
         (c.open, c.front) = (true, 0);
-        c.cook(Food::Pate, false, false, &w);
+        c.cook(Food::Pate, 0, false, false, &w);
         let r = arcade::button(field());
         c.mouse = (r.x + 20.0, r.y + 20.0);
         assert_eq!(c.press(&now), None);
@@ -3197,7 +3210,7 @@ mod tests {
         for shuts in [false, true] {
             let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
             (c.open, c.front) = (true, 0);
-            c.cook(Food::Kibble, true, false, &w);
+            c.cook(Food::Kibble, 0, true, false, &w);
             let mut paid = 0;
             for _ in 0..1500 {
                 c.plays_well();
@@ -3209,7 +3222,7 @@ mod tests {
             }
             assert_eq!(paid, 1, "{shuts}");
             // One without a coin in it pays nothing.
-            c.cook(Food::Kibble, false, false, &w);
+            c.cook(Food::Kibble, 0, false, false, &w);
             for _ in 0..1500 {
                 c.plays_well();
                 c.work(1.0 / 60.0, &w);

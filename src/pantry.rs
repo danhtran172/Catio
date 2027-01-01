@@ -1,5 +1,6 @@
 //! What there is to eat, and the fridge it is kept in.
 use crate::clock::{AGILE, FILLS, FRIDGE, GOES, RESTS, WETS};
+use crate::qte::{steps, HARDEST};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Food {
@@ -160,6 +161,34 @@ impl Goes {
     }
 }
 
+/// How hard the game of each food has become for you, from 0 to `HARDEST`. Easy at first, and harder every time you get all of it. Whoever gets nothing at
+/// all has it a little easier the next time, so that nobody is stuck with an empty fridge.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Craft([u32; 6]);
+impl Craft {
+    pub fn hard(&self, f: Food) -> u32 {
+        self.0.get(f as usize).map_or(0, |n| *n)
+    }
+    /// So many portions came of it.
+    pub fn made(&mut self, f: Food, won: u32) {
+        let Some(n) = self.0.get_mut(f as usize) else { return };
+        if won >= steps(f).len() as u32 {
+            *n = (*n + 1).min(HARDEST);
+        } else if won == 0 {
+            *n = n.saturating_sub(1);
+        }
+    }
+    pub fn write(&self) -> String {
+        Food::ALL.iter().map(|f| format!("{} hard = {}\n", f.id(), self.hard(*f))).collect()
+    }
+    pub fn read(&mut self, k: &str, v: &str) {
+        let Some(f) = k.strip_suffix(" hard").and_then(|id| Food::ALL.iter().find(|f| f.id() == id)) else { return };
+        if let Ok(n) = v.parse::<u32>() {
+            self.0[*f as usize] = n.min(HARDEST);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +227,34 @@ mod tests {
     fn what_is_better_can_be_cooked_less_often() {
         assert_eq!(GOES.iter().sum::<u32>(), 12);
         assert!(GOES.windows(2).all(|g| g[1] <= g[0]) && GOES[5] > 0 && RESTS.windows(2).all(|r| r[1] > r[0]));
+    }
+
+    #[test]
+    fn whoever_gets_all_of_it_finds_it_harder_the_next_time() {
+        for f in Food::ALL {
+            let all = steps(f).len() as u32;
+            let mut c = Craft::default();
+            assert_eq!(c.hard(f), 0);
+            for n in 1..=HARDEST + 2 {
+                c.made(f, all);
+                assert_eq!(c.hard(f), n.min(HARDEST));
+            }
+            // The others are as easy as ever.
+            assert!(Food::ALL.iter().all(|o| *o == f || c.hard(*o) == 0));
+            let mut back = Craft::default();
+            c.write().lines().filter_map(|l| l.split_once(" = ")).for_each(|(k, v)| back.read(k, v));
+            assert_eq!(back, c);
+            // Some of it changes nothing, and nothing at all makes it easier, but never easier than at first.
+            (1..all).for_each(|n| c.made(f, n));
+            assert_eq!(c.hard(f), HARDEST);
+            c.made(f, 0);
+            assert_eq!(c.hard(f), HARDEST - 1);
+            (0..9).for_each(|_| c.made(f, 0));
+            assert_eq!(c, Craft::default());
+            back.read(&format!("{} hard", f.id()), "900");
+            back.read(&format!("{} hard", f.id()), "-3");
+            assert_eq!(back.hard(f), HARDEST);
+        }
     }
 
     #[test]

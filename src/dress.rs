@@ -1,8 +1,8 @@
-//! What a cat can wear: eighteen things for each of three places and two more for the head, each with a colour of its own. They are built round the body it has right now, so they
+//! What a cat can wear: eighteen things for each of three places, five more for the head and four for the body, each with a colour of its own. They are built round the body it has right now, so they
 //! fit every breed, from skinny to round, asleep, on the run or held by its scruff.
-use crate::cat::{seen, BACK, FRONT, TRUNK};
+use crate::cat::{seen, BACK, EAR, FRONT, HEAD, TRUNK};
 use crate::cloth::{woven, Block, Piece, Tile};
-use crate::solid::{blend, field, noise, Bone, Rgb, CLOTH, V};
+use crate::solid::{blend, field, noise, Bone, Egg, Rgb, CLOTH, V};
 use std::f32::consts::TAU;
 
 pub struct Thing {
@@ -18,8 +18,8 @@ const fn thing(id: &'static str, en: &'static str, vi: &'static str, dye: u32, p
     Thing { id, en, vi, dye, price }
 }
 /// How many there are.
-pub const MANY: usize = 56;
-/// Three for each place, in the order of `SLOTS`, then fifteen more for each of them, and then hoods. New ones come last: where the others are does not
+pub const MANY: usize = 63;
+/// Three for each place, in the order of `SLOTS`, then fifteen more for each of them, hoods, what grows in a garden, and the weather. New ones come last: where the others are does not
 /// change.
 #[rustfmt::skip]
 pub const THINGS: [Thing; MANY] = [
@@ -83,20 +83,36 @@ pub const THINGS: [Thing; MANY] = [
     // For the head again.
     thing("assassin", "Assassin's hood", "Mũ trùm sát thủ", 0xf2ece0, 25),
     thing("overlord", "Overlord's hood", "Mũ trùm chúa tể", 0x4f8a5b, 25),
+    // For the head, and for the body. The two of the carrot belong together.
+    thing("tomato", "Tomato hat", "Mũ cà chua", 0xd9534a, 15),
+    thing("carrottop", "Carrot hood", "Mũ cà rốt", 0xe8853a, 15),
+    thing("carrot", "Carrot suit", "Áo cà rốt", 0xe8853a, 15),
+    thing("melon", "Watermelon suit", "Áo dưa hấu", 0xd9534a, 20),
+    // Weather: none of it ever keeps still.
+    thing("raincloud", "Rain cloud", "Mũ mây mưa", 0xf2ece0, 25),
+    thing("cloud", "Cloud suit", "Áo mây", 0xf2ece0, 20),
+    thing("tornado", "Tornado suit", "Áo cơn lốc", 0x3a7ca5, 30),
 ];
 /// Where these fifteen begin.
 const HEADS: usize = 9;
 const NECKS: usize = 24;
 const COATS: usize = 39;
 const HOODS: usize = 54;
+const GREENS: usize = 56;
+/// The top of a carrot, and after it what is for the body.
+const TOP: usize = GREENS + 1;
+/// A cloud over its head, one to wear, and a whirlwind.
+const SKY: usize = 60;
 /// The place this is for.
 pub const fn slot(i: usize) -> usize {
     if i < HEADS {
         i / 3
     } else if i < HOODS {
         (i - HEADS) / 15
-    } else {
+    } else if i <= TOP || i == SKY {
         0
+    } else {
+        2
     }
 }
 /// What there is to see of some of them is behind the cat. How it has to stand for that: to the side, and turned further.
@@ -118,7 +134,24 @@ pub fn hollow(i: usize) -> bool {
 }
 /// Does it have a hood over its head?
 pub fn hooded(o: &Outfit) -> bool {
-    o.worn(0).is_some_and(|i| i >= HOODS)
+    o.worn(0).is_some_and(|i| (HOODS..GREENS).contains(&i) || i == TOP)
+}
+/// Does something of it move by itself? Then it has to be painted more often than a cat that sits.
+pub fn stirs(o: &Outfit) -> bool {
+    (SKY..MANY).any(|i| o.has(i))
+}
+/// Is some of it in the air, and touches nothing?
+#[cfg(test)]
+pub fn loose(i: usize) -> bool {
+    matches!(THINGS[i].id, "raincloud" | "tornado")
+}
+/// How much higher than its ears this reaches.
+pub fn aloft(o: &Outfit) -> f32 {
+    if o.has(SKY) {
+        27.0
+    } else {
+        0.0
+    }
 }
 /// All that there is for this place.
 pub fn of(place: usize) -> impl Iterator<Item = usize> {
@@ -257,6 +290,8 @@ pub struct Fit<'a> {
     pub spine: [V; 3],
     /// There is ground below it, at 0.
     pub floor: bool,
+    /// Seconds, for what moves by itself.
+    pub t: f32,
 }
 
 // Which thing a bone belongs to, and whether it is what goes with it: a rim, a bell, a ribbon.
@@ -274,6 +309,7 @@ fn cross(a: V, b: V) -> V {
 /// How far along the back a top begins.
 const HEM: f32 = 0.26;
 const ROUND: usize = 14;
+const STEPS: usize = 6;
 /// A bone from here on is a sleeve: twenty times more of this if all of it can be seen, and once if nothing.
 const SLEEVE: f32 = 100.0;
 
@@ -309,6 +345,11 @@ impl Fit<'_> {
     }
     /// The same round anything: `at` in it, `n` through the ring and `ahead` to its first point.
     fn around(&self, at: V, n: V, ahead: V, r: f32, out: f32) -> [V; ROUND] {
+        self.around_all(at, n, ahead, r, out, 1.4)
+    }
+    /// The same, and no further out than so many times `r`.
+    #[allow(clippy::too_many_arguments)]
+    fn around_all(&self, at: V, n: V, ahead: V, r: f32, out: f32, most: f32) -> [V; ROUND] {
         let side = cross(n, ahead);
         // Legs and tail go where they like.
         let trunk = &self.body[..self.body.partition_point(|b| b.limb() == 0)];
@@ -317,12 +358,12 @@ impl Fit<'_> {
             let mut d = r * 0.5;
             for _ in 0..14 {
                 let deep = -field(trunk, at + way * d);
-                if deep < 0.05 || d > r * 1.4 {
+                if deep < 0.05 || d > r * most {
                     break;
                 }
                 d += (deep * 0.9).max(0.15);
             }
-            d.min(r * 1.4)
+            d.min(r * most)
         });
         // Cloth does not follow every bump.
         std::array::from_fn(|i| {
@@ -411,6 +452,8 @@ impl Fit<'_> {
                 HEADS..NECKS => self.hats(&mut to, limb, i),
                 NECKS..COATS => self.necks(&mut to, limb, i),
                 COATS..HOODS => self.coats(&mut to, limb, i),
+                GREENS..SKY => self.greens(&mut to, limb, i, o.has(TOP)),
+                SKY.. => self.sky(&mut to, limb, i, o.worn(1).is_none() && !hooded(o)),
                 _ => self.hoods(&mut to, limb, i, o.worn(1).is_none() && !o.worn(2).is_some_and(hollow)),
             }
         }
@@ -558,14 +601,19 @@ impl Fit<'_> {
         if bare {
             self.mantle(to, limb, i);
         }
+        self.cowl(to, limb + 1, i, [Piece::Peaked, Piece::Deep][i - HOODS]);
+    }
+    /// Over the head and round the face. Where it is then, and how much larger it has become.
+    fn cowl(&self, to: &mut Vec<Bone>, limb: u8, i: usize, what: Piece) -> (V, [f32; 3]) {
         // It is wide, and some have cheeks that need more room still.
         let trunk = &self.body[..self.body.partition_point(|b| b.limb() == 0)];
         let far = (0..6).fold(self.size[2], |far, _| far - field(trunk, self.on_head(2.0, -5.5, far)));
         let [x, y, z] = self.hat();
-        let (what, by) = ([Piece::Peaked, Piece::Deep][i - HOODS], [x * 1.05, y * 1.07, (z * 1.10).max((far + 2.2) / 17.4)]);
+        let by = [x * 1.05, y * 1.07, (z * 1.10).max((far + 2.2) / 17.4)];
         // It gives way to the ground when the head lies on it.
         let at = self.head + self.clear(what, self.head, self.skull, by, 3.0);
-        self.put(to, limb + 1, part(i, false), what, at, self.skull, by);
+        self.put(to, limb, part(i, false), what, at, self.skull, by);
+        (at, by)
     }
     /// One of these from each point of a ring to the next, `size` times as large, and every other one a little different if there are `two`.
     #[allow(clippy::too_many_arguments)]
@@ -831,6 +879,215 @@ impl Fit<'_> {
             }
         }
     }
+    /// What grows in a garden. A `whole` carrot has its leaves on its head, and none round its neck.
+    fn greens(&self, to: &mut Vec<Bone>, limb: u8, i: usize, whole: bool) {
+        let (_, n, ahead, _) = self.throat();
+        let (own, extra) = (part(i, false), part(i, true));
+        match i - GREENS {
+            0 => {
+                let (s, c) = 0.16f32.sin_cos();
+                let (ahead, up) = (self.skull[0] * c + self.skull[1] * s, self.skull[1] * c - self.skull[0] * s);
+                self.put(to, limb, own, Piece::Tomato, self.on_head(-1.5, self.size[1] * 0.76, 0.0), [ahead, up, self.skull[2]], self.hat());
+            }
+            1 => {
+                let (at, by) = self.cowl(to, limb + 1, i, Piece::Root);
+                let root = at + self.skull[1] * (16.6 * by[1]) - self.skull[0] * 1.5;
+                self.load(to, limb + 2, own, Piece::Bunch, root, self.skull, [1.0; 3]);
+            }
+            2 if whole => self.shirt(to, limb, i, 1.9, 0.44, 0.92),
+            2 => {
+                self.shirt(to, limb, i, 1.9, 0.40, 0.92);
+                // Its leaves lie round the neck, and some of them stand up behind it.
+                let ring = self.collar(to, limb, extra, 1.0, 1.4);
+                self.garland(to, limb + 2, i, Piece::Tops, &ring, n, 1.0, false);
+                let back = ahead * -1.0;
+                self.load(to, limb + 2, own, Piece::Plume, ring[ROUND / 2] + n * 0.4, [back, n, cross(back, n)], [1.0; 3]);
+            }
+            _ => {
+                self.shirt(to, limb, i, 1.9, 0.36, 0.92);
+                let ring = self.collar(to, limb, extra, 1.7, 1.7);
+                // On one side in front, where it can be seen below the cheek.
+                let mid = (ring[1] + ring[1 + ROUND / 2]) * 0.5;
+                let out = (ring[1] - mid).unit();
+                let out = (out - n * out.dot(n)).unit();
+                self.load(to, limb + 2, own, Piece::Vine, ring[1] + out * 1.2 - n * 0.6, [out, n, cross(out, n)], [1.1; 3]);
+            }
+        }
+    }
+    /// Weather. If its neck is `bare` it is round that too.
+    fn sky(&self, to: &mut Vec<Bone>, limb: u8, i: usize, bare: bool) {
+        match i - SKY {
+            0 => self.rains(to, limb, i),
+            1 => self.clouded(to, limb, i, bare),
+            _ => self.whirls(to, limb, i, bare),
+        }
+    }
+    /// A cloud that hangs over its head and rains on it, whichever way that looks.
+    fn rains(&self, to: &mut Vec<Bone>, limb: u8, i: usize) {
+        let [up, near] = [V(0.0, 1.0, 0.0), V(0.0, 0.0, 1.0)].map(seen);
+        let side = V(1.0, 0.0, 0.0);
+        let big = self.size[2] / 16.4;
+        // Clear of its ears, and of its back when it has curled up.
+        let ears = self.body.iter().filter(|b| matches!(b.part, HEAD | EAR)).map(|b| (b.a.dot(up) + b.ra).max((b.a + b.along).dot(up) + b.rb)).fold(f32::MIN, f32::max);
+        let high = (ears - self.head.dot(up)).max(self.size[1] + 10.0) + (8.6 + 0.9 * (self.t * 1.5).sin()) * big;
+        let trunk = &self.body[..self.body.partition_point(|b| b.limb() == 0)];
+        let base = self.head + up * high;
+        let under = [-12.0, 0.0, 12.0].map(|x| (base + side * (x * big) - up * (1.0 * big), 5.0 * big));
+        let base = base + Fit { body: trunk, ..*self }.out(up, &under, 90.0) + side * (1.1 * (self.t * 0.7).sin());
+        self.put(to, limb, part(i, false), Piece::Cloud, base, [near, up, side], [big; 3]);
+        for (k, (x, z)) in [(-13.5, 1.0), (-11.6, 6.4), (-9.6, 4.6), (-6.0, -3.0), (-3.6, 6.6), (-1.6, 7.4), (0.2, 2.0), (3.4, 7.0), (6.4, -2.6), (7.2, 6.2), (9.4, 4.4), (11.6, 6.8), (13.2, 1.2)]
+            .into_iter()
+            .enumerate()
+        {
+            let from = base + (side * x + near * z - up * 3.0) * big;
+            let q = (self.t * 0.85 + k as f32 * 0.382).fract();
+            let fell = |q: f32| from - up * ((16.0 * q + 16.0 * q * q) * big);
+            // It bursts where it meets the cat, and does not come out again below.
+            let room = (1..=6).map(|s| field(self.body, fell(q * s as f32 / 6.0))).fold(f32::MAX, f32::min);
+            let r = [1.15, 1.35, 1.0][k % 3] * big * step(0.2, 1.3, room) * (1.0 - step(0.86, 1.0, q));
+            if r > 0.15 {
+                let p = fell(q);
+                to.push(Bone::new(limb + 1, part(i, true), p + up * (r * 2.1), r * 0.16, p, r, 0.05));
+            }
+        }
+    }
+    /// The way from above its hips to its throat, in so many steps: a middle, forward along it, and a ring of points on its skin.
+    fn tube(&self) -> [(V, V, [V; ROUND]); STEPS] {
+        let b = &self.body[0];
+        let (throat, n, ahead, r) = self.throat();
+        // The belly of a fat one is covered as well, and that reaches further back.
+        let belly = self.body.iter().take_while(|b| b.limb() == 0).filter(|b| b.part == TRUNK && b.is_egg());
+        let back = belly.map(|e| (e.a - b.a).dot(self.spine[0]) - e.ra * 0.62).fold(b.along.len() * 0.10, f32::min);
+        // And so is the back of one that has curled up: short, round and flat on the ground.
+        let (long, flat) = (b.along.len(), 1.0 - step(0.2, 0.55, self.spine[0].dot(seen(V(0.0, 1.0, 0.0))).abs()));
+        let back = back - (back + b.ra * 0.62).max(0.0) * flat * step(1.6, 1.05, long / b.ra);
+        let (from, mid) = (b.a + self.spine[0] * back, b.a + b.along);
+        std::array::from_fn(|k| {
+            let u = k as f32 / (STEPS - 1) as f32;
+            let at = if u < 0.6 { from + (mid - from) * (u / 0.6) } else { mid + (throat - mid) * ((u - 0.6) / 0.4) };
+            let much = step(0.25, 1.0, u);
+            let way = (self.spine[0] * (1.0 - much) + n * much).unit();
+            // Its belly and its throat are on the same side.
+            let front = self.spine[1] * (much - 1.0) + ahead * much;
+            let front = (front - way * front.dot(way)).unit();
+            (at, way, self.around_all(at, way, front, b.ra + (r - b.ra) * u, 0.0, 2.6))
+        })
+    }
+    /// A point of that: how far along it, from 0 to 1, how far round it, in turns, and how far out. And the way out there.
+    fn upon(all: &[(V, V, [V; ROUND]); STEPS], u: f32, turn: f32, out: f32) -> (V, V) {
+        let (x, y) = (u.clamp(0.0, 1.0) * (STEPS - 1) as f32, turn.rem_euclid(1.0) * ROUND as f32);
+        let (i, j) = ((x as usize).min(STEPS - 2), y as usize % ROUND);
+        let (s, t) = (x - i as f32, y - y.floor());
+        // Round between its points too.
+        let on = |k: usize| {
+            let [a, b, c, d] = [ROUND - 1, 0, 1, 2].map(|o| all[k].2[(j + o) % ROUND]);
+            (b * 2.0 + (c - a) * t + (a * 2.0 - b * 5.0 + c * 4.0 - d) * (t * t) + (b * 3.0 - a - c * 3.0 + d) * (t * t * t)) * 0.5
+        };
+        let p = on(i) * (1.0 - s) + on(i + 1) * s;
+        let way = (p - (all[i].0 * (1.0 - s) + all[i + 1].0 * s)).unit();
+        (p + way * out, way)
+    }
+    /// Out of the cat, if it is in there: a round belly comes further out than what lies between two rings.
+    fn skin(&self, p: V, way: V) -> V {
+        let trunk = &self.body[..self.body.partition_point(|b| b.limb() == 0)];
+        (0..4).fold(p, |p, _| p + way * (-field(trunk, p)).max(0.0))
+    }
+    /// A cloud to wear: puffs all over it, which swell and sink a little.
+    fn clouded(&self, to: &mut Vec<Bone>, limb: u8, i: usize, bare: bool) {
+        self.shirt(to, limb, i, 1.6, 0.30, 0.34);
+        let all = self.tube();
+        // There are as many on a fat one, but larger.
+        let long = all.windows(2).map(|w| (w[1].0 - w[0].0).len()).sum::<f32>();
+        let big = (self.body[0].ra / 17.5).clamp(0.72, 1.2) * (long / 32.0).clamp(1.0, 1.5);
+        let mut puff = |u: f32, turn: f32, r: f32, k: usize| {
+            let r = r * big * (1.0 + 0.045 * (self.t * 1.3 + k as f32 * 2.4).sin());
+            let (p, way) = Fit::upon(&all, u, turn, 0.0);
+            // Where there is more skin than elsewhere they swell to cover it.
+            let room = (Fit::upon(&all, u + 0.1, turn, 0.0).0 - Fit::upon(&all, u - 0.1, turn, 0.0).0).len();
+            let round = (Fit::upon(&all, u, turn + 0.05, 0.0).0 - Fit::upon(&all, u, turn - 0.05, 0.0).0).len();
+            let r = r * (room / (r * 2.4)).max(round / (r * 2.2)).clamp(1.0, 1.7);
+            let p = self.skin(p, way) - way * (0.10 * r);
+            let p = self.lies(p, r);
+            to.push(Bone::new(limb, part(i, false), p, r, p, r, 1.7));
+        };
+        let rows = [(0.10, 10), (0.32, 11), (0.54, 11), (0.76, 10)];
+        for (row, (u, n)) in rows.into_iter().enumerate() {
+            for k in 0..n {
+                let id = row * 11 + k;
+                // No two beside each other are as large, or as high.
+                let odd = [0.1, 0.9, 0.4, 0.7, 0.0, 1.0, 0.3][(id * 3 + row) % 7];
+                puff(u + 0.05 * (odd - 0.5), (k as f32 + 0.5 * (row % 2) as f32 + 0.22 * odd) / n as f32, 4.3 + 2.3 * odd, id);
+            }
+        }
+        if bare {
+            for k in 0..11 {
+                puff(0.97, (k as f32 + 0.25) / 11.0, [3.9, 4.9, 3.4, 4.4][k % 4], 50 + k);
+            }
+        }
+    }
+    /// A whirlwind: streams of air that climb round and round it, a mouth that opens below its head, and what it has picked up.
+    fn whirls(&self, to: &mut Vec<Bone>, limb: u8, i: usize, bare: bool) {
+        const TURNS: f32 = 6.0;
+        const PARTS: usize = 18;
+        self.shirt(to, limb, i, 0.9, 0.22, 0.30);
+        let all = self.tube();
+        let (own, extra) = (part(i, false), part(i, true));
+        let big = (self.body[0].ra / 17.5).clamp(0.72, 1.2);
+        // A screw that turns climbs: every point of it stays over the same spot of the cat and goes up.
+        let f = (self.t * 0.75).fract();
+        let spot = |j: usize| {
+            let x = j as f32 / PARTS as f32 + f - 1.0;
+            let u = x / TURNS;
+            let turn = j as f32 / PARTS as f32;
+            // As thick as there is room between it and its next round: more on the chest than in the nape.
+            let on = |u: f32| Fit::upon(&all, u, turn, 0.0).0;
+            let room = (on(u + 0.5 / TURNS) - on(u - 0.5 / TURNS)).len();
+            let thick = (room * 0.60).clamp(1.3, 9.0) * step(-0.02, 0.10, u) * step(1.04, 0.92, u);
+            let (p, way) = Fit::upon(&all, u, turn, 0.0);
+            (self.skin(p, way) + way * (0.9 + 1.5 * u.clamp(0.0, 1.0) - 0.42 * thick), thick, x)
+        };
+        for j in 0..(TURNS as usize + 1) * PARTS {
+            let ((a, ra, x), (b, rb, _)) = (spot(j), spot(j + 1));
+            if ra.max(rb) > 0.1 {
+                to.push(Bone::new(limb, own, self.lies(a, ra), ra, self.lies(b, rb), rb, 0.05).span(x, x + 1.0 / PARTS as f32));
+            }
+        }
+        // Loose streams with two thin ends, each on a round of its own.
+        let (throat, n, ..) = self.throat();
+        let rim = |turn: f32, high: f32, out: f32| Fit::upon(&all, 1.0, turn, out).0 + n * high;
+        let mut stream = |limb: u8, count: usize, thick: f32, from: f32, long: f32, at: &dyn Fn(f32, f32) -> V| {
+            let spot = |k: usize| {
+                let q = k as f32 / count as f32;
+                let r = thick * (q * std::f32::consts::PI).sin().max(0.0).powf(0.6) + 0.06;
+                (self.lies(at(from + q * long, q), r), r)
+            };
+            for k in 0..count {
+                let ((a, ra), (b, rb)) = (spot(k), spot(k + 1));
+                to.push(Bone::new(limb, own, a, ra, b, rb, 0.05).span(k as f32 / 6.0, (k + 1) as f32 / 6.0));
+            }
+        };
+        if bare && (throat - self.head).len() > 9.0 {
+            for (high, out, thick, from, long, speed) in
+                [(-3.4, 2.4, 2.4, 0.05, 0.98, 0.62), (-1.8, 5.2, 2.4, 0.40, 0.94, 0.70), (-0.2, 8.1, 2.0, 0.75, 0.86, 0.80), (1.2, 10.6, 1.2, 0.20, 0.64, 0.92)]
+            {
+                stream(limb + 1, 18, thick * big, from + self.t * speed, long, &|turn, q| rim(turn, (high + 1.4 * q) * big, (out + 0.8 * q) * big));
+            }
+        }
+        for (u, out, from, speed) in [(0.16, 7.0, 0.0, 0.95), (0.42, 8.4, 0.55, 1.10), (0.66, 7.6, 0.25, 1.0)] {
+            stream(limb + 2, 10, 0.60, from + self.t * speed, 0.38, &|turn, q| Fit::upon(&all, u + 0.10 * q, turn, out * big).0);
+        }
+        for (k, (u, out, from, speed)) in [(0.26, 7.5, 0.1, 0.55), (0.50, 9.0, 0.45, 0.48), (0.74, 8.0, 0.72, 0.52), (0.90, 9.5, 0.92, 0.45)].into_iter().enumerate() {
+            let turn = from + self.t * speed;
+            let (p, way) = Fit::upon(&all, u + 0.05 * (self.t * 1.9 + k as f32 * 2.0).sin(), turn, out * big);
+            let on = Fit::upon(&all, u, turn + 0.03, out * big).0 - p;
+            // It tumbles as it goes.
+            let (s, c) = (self.t * (2.2 + 0.4 * k as f32) + k as f32).sin_cos();
+            let along = (on - way * on.dot(way)).unit();
+            let flat = way * c + cross(along, way) * s;
+            let egg = Egg { axes: [along, flat, cross(along, flat)], radii: [2.9 * big, 0.55, 1.35 * big] };
+            to.push(Bone::egg(extra, self.lies(p, 1.6), egg, 0.05).in_limb(limb + 2).span(k as f32, k as f32));
+        }
+    }
 }
 
 /// Where a point is, for the pattern: along the back from the hips, up from it and to the side, and the same on the head.
@@ -1016,6 +1273,14 @@ const COAT_INKS: [[Inks; 2]; 15] = [
     [[SNOW, (Is(0x24406c), 0.0), (Is(0xe8853a), 0.0), NONE], [OWN, (Is(0x465062), 0.1), (Is(0xe8853a), 0.3), STEEL]],
     [[OWN; 4], [(Own, 0.35), (Deep(0.52), 0.1), (Pale(0.28), 0.35), (Is(0xc9a45a), 0.2)]],
 ];
+/// What is yours of them, the green, and two more.
+#[rustfmt::skip]
+const GREEN_INKS: [Inks; 4] = [
+    [(Own, 0.55), (Is(0x5f9e48), 0.08), (Is(0xc9d79a), 0.0), NONE],
+    [OWN, (Is(0x66a84a), 0.05), (Is(0x458a40), 0.05), (Is(0xa5cc6e), 0.0)],
+    [OWN, (Is(0x66a84a), 0.05), (Is(0x458a40), 0.05), (Is(0xa5cc6e), 0.0)],
+    [OWN, (Is(0x4f9648), 0.08), (Is(0xa9cf74), 0.0), (Is(0xf6cf4a), 0.0)],
+];
 fn inked(k: Ink, own: Rgb) -> Rgb {
     match k {
         Own => own,
@@ -1035,13 +1300,73 @@ fn faded(c: Rgb, at: &Spot) -> Rgb {
     let dust = (edge * (0.35 + 0.65 * noise(q * 0.45 + V(2.0, 9.0, 4.0)))).min(1.0);
     blend(blend(c, [0.80, 0.77, 0.70], 0.16 * spots), [0.47, 0.38, 0.28], 0.42 * dust)
 }
+/// A tomato that was in the sun: lighter and more yellow round its stem, redder below, with tiny spots.
+fn ripe(c: Rgb, at: &Spot) -> Rgb {
+    let q = at.skull;
+    let up = step(17.0, 24.0, q.1 + 0.10 * q.0);
+    let c = blend(c, [0.98, 0.72, 0.30], 0.24 * up * (0.7 + 0.3 * noise(q * 0.35)));
+    let c = c.map(|v| v * (1.0 - 0.16 * step(16.0, 8.0, q.1)));
+    let spots = step(0.80, 0.90, noise(q * 1.9)) * (1.0 - step(0.4, 1.0, at.dot));
+    blend(c, [1.0, 0.86, 0.60], 0.16 * spots)
+}
+/// The skin of a carrot, `u` and `v` in tiles, and `high` on it or near its tip, and how much of its `dents`: darker in some places than in others.
+fn rooted(own: Rgb, at: &Spot, u: f32, v: f32, high: f32, dents: f32) -> Rgb {
+    let c = blend(blend(own, rgb(0xffb04a), 0.22).map(|v| v * 1.10), own.map(|v| v * 1.04), 0.5 * noise(at.p * 0.16) + 0.5 * (1.0 - high));
+    // What is in a dent is more red, not black.
+    let deep = 1.0 - woven(Tile::Carrot, u, v, at.dot / 24.0);
+    blend(c, own.map(|v| v * 0.58), (deep * 1.25 - 0.10).clamp(0.0, 1.0) * dents)
+}
+// Counted like the coats, and what the rind of a melon looks like.
+const CARROT: usize = GREENS + 2 - COATS;
+const MELON: usize = GREENS + 3 - COATS;
+const LIME: Rgb = [0.50, 0.72, 0.34];
+const PINE: Rgb = [0.16, 0.38, 0.22];
+const RIND: Rgb = [0.93, 0.96, 0.82];
 /// How bright the lamp, and the window behind you, are in something smooth.
 fn gleam(n: V) -> f32 {
     step(0.90, 0.985, n.dot(V(-0.264, 0.413, 0.872))) * 0.75 + step(0.5, 0.95, n.dot(V(0.55, -0.62, 0.56))) * 0.16
 }
+/// White above and blue below, if you leave it as it is: how `high` from -1 to 1.
+fn misty(own: Rgb, high: f32) -> Rgb {
+    blend(blend(own, rgb(0xa4c1ec), 0.62), blend(own, [1.0; 3], 0.78), step(-0.9, 0.55, high))
+}
+/// What the weather looks like.
+fn weather(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb) -> Rgb {
+    let up = seen(V(0.0, 1.0, 0.0));
+    let n = (at.p - bone.axis(at.p)).unit();
+    match (i - SKY, extra) {
+        (0, true) => blend(rgb(0x7cc2f6), [1.0; 3], (gleam(n) + 0.35 * step(0.3, -0.9, n.dot(up))).min(1.0)),
+        (0, _) => misty(own, (at.p - bone.a).dot(up) / 8.0),
+        (1, _) => misty(own, n.dot(up)),
+        (_, true) => {
+            let c = [0x7fb04f, 0xe39a3b, 0xd9703f, 0x8fbf5a][bone.span.0 as usize % 4];
+            let rib = bone.leaf(at.p).map_or(0.0, |q| 1.0 - step(0.06, 0.16, q.2.abs()));
+            blend(rgb(c), [1.0, 0.95, 0.75], 0.35 * rib * (1.0 - step(0.5, 1.2, at.dot)))
+        }
+        _ => {
+            // Air that is full of dust: dark in between, and light where it is thrown outwards, in streaks.
+            let h = bone.span.0 + (bone.span.1 - bone.span.0) * bone.part_way(at.p);
+            let slate = blend(own, rgb(0x70819a), 0.74);
+            if bone.soft > 0.1 || bone.is_egg() || bone.span.0 >= SLEEVE {
+                // What is seen of the cloth below it.
+                return slate.map(|v| v * 0.80);
+            }
+            let streak = 0.5 + 0.5 * (h * TAU * 1.5).sin() * (h * 2.3 + 1.0).cos();
+            // The lamp, and the sky above.
+            let lit = step(-0.8, 0.9, n.dot(V(-0.38, 0.80, 0.46)));
+            let c = blend(slate.map(|v| v * 0.86), blend(slate, [1.0; 3], 0.62), lit);
+            blend(c, [0.97, 0.985, 1.0], 0.40 * lit * streak + if bone.ra.max(bone.rb) < 0.8 { 0.3 } else { 0.0 })
+        }
+    }
+}
 /// The same for those that came later.
 fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> Rgb {
     let darker = |c: Rgb, by: f32| c.map(|v| v * (1.0 - by));
+    if i >= SKY {
+        let c = weather(i, extra, bone, at, own);
+        // In a small picture there is no room for what is between two puffs.
+        return bone.inks(at.p).map_or(c, |(_, lit)| blend(c, c.map(|v| v * v * 0.82), 0.75 * (1.0 - lit) * (1.0 - step(0.9, 2.4, at.dot))));
+    }
     if let Some((much, lit)) = bone.inks(at.p) {
         let calm = step(0.6, 1.8, at.dot);
         let lit = 0.40 + 0.60 * (lit + (0.85 - lit) * calm).powf(0.8);
@@ -1049,18 +1374,30 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
             HEADS..NECKS => &HAT_INKS[i - HEADS],
             NECKS..COATS => &NECK_INKS[i - NECKS][extra as usize],
             COATS..HOODS => &COAT_INKS[i - COATS][extra as usize],
+            GREENS.. => &GREEN_INKS[i - GREENS],
             _ => &HOOD_INKS[i - HOODS],
         };
         let all = much.iter().sum::<f32>().max(1e-3);
         let (mut c, mut shine) = ([0.0; 3], 0.0);
         for (w, (k, s)) in much.iter().zip(inks).filter(|w| *w.0 > 0.0) {
-            let of = inked(*k, own);
+            let mut of = inked(*k, own);
+            if matches!(k, Own) {
+                of = match i {
+                    GREENS => ripe(of, at),
+                    // Its rings go round the way up. They come together on top, below the leaves.
+                    TOP => {
+                        let q = at.skull;
+                        rooted(of, at, q.0.atan2(q.2) / TAU * 4.0, q.1 / 24.0, 1.0, 1.0 - step(13.0, 17.0, q.1))
+                    }
+                    _ => of,
+                };
+            }
             (0..3).for_each(|j| c[j] += of[j] * w / all);
             shine += s * w / all;
         }
         let c = darker(c, 1.0 - lit);
         if shine < 0.02 {
-            return if i < HOODS { c } else { faded(c, at) };
+            return if (HOODS..GREENS).contains(&i) { faded(c, at) } else { c };
         }
         let e = 0.25;
         let n = [V(1.0, -1.0, -1.0), V(-1.0, -1.0, 1.0), V(-1.0, 1.0, -1.0), V(1.0, 1.0, 1.0)].iter().fold(V::default(), |s, k| s + *k * bone.far(at.p + *k * e));
@@ -1086,7 +1423,7 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
             _ => darker(own, 0.10 + 0.10 * noise(at.p * 1.1)),
         };
     }
-    if i >= HOODS {
+    if (HOODS..GREENS).contains(&i) {
         // It lies in folds.
         return faded(darker(own, 0.27 * (0.80 - woven(Tile::Cape, h / ROUND as f32 * 3.0, at.skull.1 / 42.0, at.dot / 21.0)).max(0.0)), at);
     }
@@ -1110,6 +1447,9 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
                 blend(blend(rgb(0xc3c9d3), rgb(0xe8853a), 1.0 - step(0.05, 0.07, thick.abs())), [1.0; 3], gleam(n) * 0.8)
             }
             14 => darker(rgb(0x8a6a3a), 0.15 * noise(at.p * 1.7)),
+            CARROT => rgb(0x458a40),
+            // Two vines that are twisted together.
+            MELON => darker(blend(LIME, PINE, stripe(thick + h, 0.06)), 0.25 * (1.0 - step(0.0, 0.10, ((thick + h) * 2.0 - ((thick + h) * 2.0).round()).abs()))),
             _ => own,
         };
     }
@@ -1121,6 +1461,8 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
     let hem = 1.0 - step(HEM * at.long - 3.2, HEM * at.long - 2.7, at.spine.0);
     let cuff = step(0.80, 0.83, h);
     let smooth = || (at.p - bone.axis(at.p)).unit();
+    // A hem that is no wider than that: on a cat that has curled up one sees far below it.
+    let open = step(HEM * at.long - 8.0, HEM * at.long - 7.4, at.spine.0);
     let dark = rgb(0x2a2422);
     // `turn` round it, which is `round` units, `v` along it, and how much this is the edge.
     let cloth = |turn: f32, round: f32, v: f32, edge: f32| -> Rgb {
@@ -1177,6 +1519,30 @@ fn more(i: usize, extra: bool, bone: &Bone, at: &Spot, own: Rgb, other: Rgb) -> 
             11 => {
                 let belly = if round > 60.0 { 1.0 - step(0.070, 0.085, (turn + 0.25).abs()) } else { 0.0 };
                 blend(relief(own, Tile::Scales, 11.0, 0.8), darker(rgb(0xf4dc9a), 0.22 * stripe(v / 3.4, 0.08)), belly)
+            }
+            CARROT => {
+                let c = rooted(own, at, turn * (round / 24.0).round(), v / 24.0, step(HEM * at.long, 0.9 * at.long, v), 1.0);
+                blend(blend(c, darker(own, 0.16), edge * open), [1.0; 3], gleam(smooth()) * 0.20)
+            }
+            MELON => {
+                let stripes = step(0.35, 0.65, mask(Tile::Rind, 20.0));
+                let skin = blend(blend(LIME, PINE, stripes), [1.0; 3], gleam(smooth()) * 0.22);
+                // A slice of it on the chest, straight at the neck and round below. On a sleeve there is only its cuff.
+                let d = if round > 60.0 {
+                    let (top, low) = (0.95 * at.long, (HEM + 0.10) * at.long);
+                    let slice = ((turn + 0.25) / 0.175).hypot((top - v).max(0.0) / (top - low));
+                    slice.min(1.25 - 0.27 * edge * open)
+                } else {
+                    1.10 - 0.36 * ((h - 0.66) / 0.20).clamp(0.0, 1.0)
+                };
+                let wet = darker(own, 0.13 * noise(at.p * 1.3) + 0.05 * noise(at.p * 3.1));
+                let flesh = blend(wet, [1.0, 0.97, 0.90], 0.25 * step(0.79, 0.86, d));
+                // Where the cloth comes together at the neck they would be drawn out long.
+                let seed = if round > 60.0 { step(0.35, 0.65, mask(Tile::Seeds, 12.5)) * (1.0 - step(0.72, 0.78, d)) * step(6.0, 7.5, at.spine.1.hypot(at.spine.2)) } else { 0.0 };
+                let flesh = blend(flesh, rgb(0x2b1a17), seed);
+                let c = blend(flesh, RIND, step(0.84, 0.88, d));
+                let c = blend(c, PINE, step(0.94, 0.97, d));
+                blend(c, skin, step(1.02, 1.04, d))
             }
             _ => {
                 let c = relief(own, Tile::Quilt, 17.0, 0.40);
@@ -1237,7 +1603,7 @@ mod tests {
     fn its_places_are_in_order() {
         assert!((0..MANY).all(|i| known(THINGS[i].id) == Some(i) && DYES.iter().any(|d| d.0 == THINGS[i].dye)));
         for place in 0..3 {
-            assert!(of(place).count() == [20, 18, 18][place] && of(place).all(|i| slot(i) == place));
+            assert!(of(place).count() == [23, 18, 22][place] && of(place).all(|i| slot(i) == place));
         }
         // The bell is a present. In every place there is something for what you have at first, and nothing is dear.
         assert!(THINGS.iter().all(|t| (10..=30).contains(&t.price) || t.id == "bell" && t.price == 0));

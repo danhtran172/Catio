@@ -9,6 +9,7 @@ use crate::coin::{self, Coins};
 use crate::config::{self, Config};
 use crate::diary::{tall, Diary};
 use crate::faces::{self, Faces};
+use crate::gift::{self, Came};
 use crate::guests::{self, Kind};
 use crate::guide::{Guide, Lessons, Show, Sight, Step, STOPS};
 use crate::heap::Heap;
@@ -18,6 +19,7 @@ use crate::layer::Layer;
 use crate::life::{Cat, Event, Fill, Habits, Sense};
 use crate::mind::Mind;
 use crate::nest::Bed;
+use crate::notice;
 use crate::park::{self, Park};
 use crate::paw::Paw;
 use crate::pen::Studio;
@@ -237,6 +239,7 @@ pub struct App {
     out: bool,
     tip: Tip,
     guide: Guide,
+    notice: notice::Card,
     kitchen: Kitchen,
     /// This side of the card is to come up as soon as the paw has its place.
     greets: Option<card::Kind>,
@@ -271,7 +274,7 @@ pub struct App {
 impl App {
     fn new(plugin: bool) -> Result<App> {
         let studio = Studio::new()?;
-        let cfg = Config::load();
+        let mut cfg = Config::load();
         let mut world = sys::look();
         let mut bed = Bed::new(&studio, CAT)?;
         bed.expect();
@@ -295,11 +298,12 @@ impl App {
         cat.diary.since(cat.mind.days);
         let mut kitchen = Kitchen::new(&studio, CAT)?;
         kitchen.read(&care);
-        let mut purse = config::purse(&cfg.wear, cat.diary.with_you);
-        let decor = Decor::load();
-        if purse.stands(&decor) {
-            // However it came there, nobody takes it away again.
-            config::keep_purse(&purse);
+        let mut decor = Decor::load();
+        let mut purse = config::purse(&cfg.wear, &decor, cat.diary.with_you);
+        if purse.caught() {
+            purse.off(&mut cfg.wear, &mut decor);
+            cfg.save();
+            decor.save();
         }
         // The trials of everything else have nobody to show around.
         let mut lessons = Lessons::parse(if cfg!(test) { "fed = yes\ncooked = yes\ntoured = yes" } else { &shown });
@@ -329,6 +333,7 @@ impl App {
             out: false,
             tip: Tip::new(&studio, CAT)?,
             guide: Guide::new(&studio, CAT, ROOM, lessons)?,
+            notice: notice::Card::new(&studio, ROOM)?,
             kitchen,
             greets: None,
             folded: false,
@@ -606,11 +611,6 @@ impl App {
             return;
         }
         self.purse.live(since.min(1.0), self.cat.zeal(), self.cat.deep());
-        let warms = self.cat.warms();
-        if warms > 0 {
-            self.purse.cheer(warms);
-            self.remember();
-        }
         // A year ago it came. It says nothing, and brings you something.
         if self.purse.turns(self.cat.diary.birthdays()) {
             self.remember();
@@ -626,6 +626,33 @@ impl App {
             config::keep_purse(&self.purse);
         }
         self.cat.care.due = self.purse.due();
+    }
+    /// There was more than can have been found. What is not yours any more, it takes off, and it stands in the room no longer.
+    fn loses(&mut self) {
+        self.purse.off(&mut self.cfg.wear, &mut self.decor);
+        self.cfg.save();
+        self.decor.save();
+        if let Some(r) = &mut self.room {
+            r.decor = self.decor;
+            r.touched();
+            self.looked = Instant::now() - Duration::from_secs(1);
+        }
+        config::keep_purse(&self.purse);
+    }
+    /// What the codes bring that were handed in, also if nobody looks at the settings any more.
+    fn unwrap_gifts(&mut self) {
+        for (code, mut came) in gift::answers() {
+            match came {
+                Came::Bunny => {
+                    self.cfg.bunny = true;
+                    self.cfg.save();
+                }
+                Came::Coins(id, n) if self.purse.redeem(id, n) => config::keep_purse(&self.purse),
+                Came::Coins(..) => came = Came::Twice,
+                _ => {}
+            }
+            self.card.hear(&code, came);
+        }
     }
     /// The cat goes, and the program too if it `ends`.
     fn farewell(&mut self, ends: bool) {
@@ -751,6 +778,7 @@ impl App {
             coins: self.purse.coins(),
             things: self.purse.things(),
             yours: self.purse.house(),
+            seized: self.purse.seized(),
             decor: self.decor,
             room: self.room.as_ref().is_some_and(|r| !r.closing()),
         }
@@ -822,7 +850,7 @@ impl App {
             }
             Cook(f) => {
                 if self.kitchen.goes.take(f) {
-                    self.card.cook(f, self.purse.baked(), self.guide.lessons.teaches(), &self.world);
+                    self.card.cook(f, self.kitchen.craft.hard(f), self.purse.baked(), self.guide.lessons.teaches(), &self.world);
                 }
                 return;
             }
@@ -975,6 +1003,7 @@ impl App {
         self.card.raise();
         self.park.raise();
         self.guide.raise();
+        self.notice.raise();
         self.tip.raise();
     }
     /// The room keeps right below the bar of Smooth, or else below the cat.
@@ -998,6 +1027,12 @@ impl App {
             Ev::Down(h) if self.guide.mine(h) => {
                 if self.guide.press(self.weaned()) {
                     self.learned();
+                }
+            }
+            Ev::Down(h) if self.notice.mine(h) => {
+                if self.notice.press() {
+                    self.purse.read();
+                    config::keep_purse(&self.purse);
                 }
             }
             Ev::Down(h) if self.card.mine(h) => {
@@ -1128,6 +1163,12 @@ impl App {
                     SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
                 }
             }
+            Ev::Move(h, x, y) if self.notice.mine(h) => {
+                let hand = self.notice.mouse(x, y);
+                unsafe {
+                    SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
+                }
+            }
             Ev::Move(h, x, y) if self.card.mine(h) => {
                 let hand = self.card.mouse(x, y, &known(&self.cfg, &self.cat, &self.kitchen, &self.room, &self.purse));
                 unsafe {
@@ -1171,6 +1212,7 @@ impl App {
             Ev::Move(..) => {}
             Ev::Leave => {
                 self.guide.leave();
+                self.notice.leave();
                 self.card.leave();
                 self.park.leave();
                 self.faces.leave();
@@ -1311,7 +1353,7 @@ impl App {
             Do::Autostart(on) => return sys::set_autostart(on),
             Do::Update => return update::press(self.plugin),
             Do::Lang(l) => c.lang = l,
-            Do::Bunny => c.bunny = true,
+            Do::Redeem => return gift::ask(self.card.code()),
             Do::Close => return self.close(),
             Do::Guide => {
                 self.guide.lessons = Lessons::default();
@@ -1393,6 +1435,7 @@ impl App {
         let since = (now - self.last).as_secs_f32();
         self.last = now;
         self.news();
+        self.unwrap_gifts();
         self.put_back();
         if self.world.covered && !self.away {
             self.faces.close();
@@ -1411,6 +1454,9 @@ impl App {
                 self.purse.bake();
             }
             self.find(since);
+        }
+        if self.purse.caught() {
+            self.loses();
         }
         if let Some(n) = self.card.named().filter(|n| *n != self.cfg.name) {
             self.cfg.name = n;
@@ -1443,6 +1489,7 @@ impl App {
         }
         if self.away {
             self.guide.hide();
+            self.notice.hide();
             self.cat.ages(since);
             self.card.frame(since.min(0.1), &self.world, &known(&self.cfg, &self.cat, &self.kitchen, &self.room, &self.purse));
             self.tell(since);
@@ -1493,6 +1540,7 @@ impl App {
             self.cat.ages(since);
             self.tip.hide();
             self.guide.hide();
+            self.notice.hide();
             if let Some(r) = &mut self.room {
                 r.hide();
             }
@@ -1526,7 +1574,9 @@ impl App {
                 self.learned();
             }
             self.keep_house(dt, since, p, &h);
-            let show = self.lesson();
+            self.notice.frame(since.min(0.1), self.purse.notice(), &self.world, self.around().1, room::vi(&self.cfg));
+            // One thing after the other.
+            let show = if self.purse.notice().is_some() { None } else { self.lesson() };
             self.guide.frame(since.min(0.1), show, &self.world, room::vi(&self.cfg));
             self.card.spares = self.guide.covers();
             self.tell(since);
@@ -1659,6 +1709,7 @@ impl App {
         }
         let made = self.card.frame(since.min(0.1), &self.world, &now);
         if let Some((f, n)) = made {
+            self.kitchen.craft.made(f, n);
             if config::testing() && self.kitchen.pantry.all() + n >= crate::clock::FRIDGE {
                 self.kitchen.pantry = Default::default();
             }
@@ -1808,7 +1859,7 @@ impl App {
         // The paws are at this point of the window.
         // What floats around it stays readable when the cat is small.
         let more = (0.92 * self.world.k / s).max(1.0);
-        let (ax, ay) = (60.0 * s + 52.0 * s * more, 100.0 * s + 48.0 * s * more + if c.hare { cat::EARS * s } else { 0.0 });
+        let (ax, ay) = (60.0 * s + 52.0 * s * more, 100.0 * s + 48.0 * s * more + if c.hare { cat::EARS * s } else { 0.0 } + crate::dress::aloft(&look.wear) * s);
         let (x, y) = ((c.x - ax).floor(), (c.y - ay).floor());
         let (fx, fy) = (c.x - ax - x, c.y - ay - y);
         let _ = self.layer.show(x as i32, y as i32, (ax * 2.0) as i32 + 1, (ay + 20.0 * s) as i32 + 1, |pen| {
@@ -1929,6 +1980,9 @@ impl App {
         };
         let pace = if self.park.is_open() && !self.world.covered { pace.max(park::PACE) } else { pace };
         let pace = if self.guide.moving() && !self.away && !self.world.covered { pace.max(40.0) } else { pace };
+        let pace = if self.notice.is_open() && !self.away && !self.world.covered { pace.max(if self.notice.moving() { 60.0 } else { 20.0 }) } else { pace };
+        // Rain falls on a cat that sleeps, too.
+        let pace = if crate::dress::stirs(&self.cfg.on()) && !self.away && !self.world.covered && !self.cat.outside() { pace.max(16.0) } else { pace };
         let pace = if self.bed.moving() && !self.away && !self.world.covered { 60.0 } else { pace };
         let pace = match &self.room {
             Some(r) if !self.world.covered => pace.max(if r.busy() { 60.0 } else { 20.0 }),
@@ -2094,6 +2148,9 @@ mod tests {
         if a.park.is_open() {
             ours.push(of(a.park.window(), 12.0));
         }
+        if a.notice.is_open() {
+            ours.push(of(a.notice.window(), 12.0));
+        }
         if a.guide.shows().is_some() {
             ours.extend(a.guide.windows().map(|h| of(h, 0.0)));
         }
@@ -2162,9 +2219,19 @@ mod tests {
             let ((x, y), h) = (a.card.middle(p), a.card.window());
             a.event(Ev::Move(h.0 as isize, x, y));
             tap(a, h);
-            go(a, 0.4);
+            // The server takes its time.
+            go(a, if matches!(p, card::Pick::Set(crate::prefs::Item::Redeem)) { 2.0 } else { 0.4 });
         };
         let (code, redeem) = (card::Pick::Set(crate::prefs::Item::Code), card::Pick::Set(crate::prefs::Item::Redeem));
+        // Only a server knows one for coins: `tools/gifts.mjs`. The second time it brings nothing.
+        for had in [0, 50].into_iter().filter(|_| std::env::var_os("CATIO_GIFTS").is_some()) {
+            assert_eq!(a.purse.coins(), crate::clock::GIFT + had);
+            press(&mut a, code);
+            "fifty".encode_utf16().for_each(|c| a.card.letter(c));
+            press(&mut a, redeem);
+            assert_eq!((a.purse.coins(), config::purse(&crate::dress::BARE, &Decor::default(), 0.0).coins()), (crate::clock::GIFT + 50, crate::clock::GIFT + 50));
+            photo(if had == 0 { "k2-coins" } else { "k3-twice" }, &a);
+        }
         let last = card::Pick::Breed(breed::BREEDS.len() - 1);
         for (text, good) in [("nope".to_string(), false), (std::env::var("CATIO_CODE").unwrap_or(crate::gift::TRIAL.into()), true)] {
             press(&mut a, code);
@@ -2279,7 +2346,7 @@ mod tests {
             assert_eq!((a.cfg.wear.worn(slot), Config::load().wear.worn(slot)), (Some(i), Some(i)));
         }
         // Not its clocks: they have gone on since.
-        let kept = config::purse(&crate::dress::BARE, 0.0);
+        let kept = config::purse(&crate::dress::BARE, &Decor::default(), 0.0);
         assert_eq!((a.purse.coins(), kept.coins(), kept.things()), (5, 5, a.purse.things()));
         // What is yours costs nothing any more, off and on again.
         press(&mut a, card::Pick::Parts);
@@ -2629,8 +2696,8 @@ toured = yes");
         click(&mut a, Do::Settings);
         assert!(!a.card.is_open());
         // The shop: look at something, and it stands in the room. Buy it, and it stays there.
-        config::keep_purse(&Purse::parse("coins = 41"));
-        a.purse = Purse::parse("coins = 41");
+        config::keep_purse(&Purse::parse("coins = 31"));
+        a.purse = Purse::parse("coins = 31");
         let deal = |a: &mut App, p: shop::Pick| {
             let (x, y) = a.shop.middle(p);
             let h = a.shop.window();
@@ -2645,11 +2712,11 @@ toured = yes");
         deal(&mut a, shop::Pick::Shelf(8));
         deal(&mut a, shop::Pick::Look(castle));
         photo("r1-tries", &a);
-        assert_eq!((a.purse.coins(), a.decor.style(Slot::Tree)), (41, Some(0)));
+        assert_eq!((a.purse.coins(), a.decor.style(Slot::Tree)), (31, Some(0)));
         deal(&mut a, shop::Pick::Till);
         photo("r1-bought", &a);
         assert_eq!((a.purse.coins(), a.decor.style(Slot::Tree), Decor::load().style(Slot::Tree)), (1, Some(5), Some(5)));
-        assert_eq!((config::purse(&crate::dress::BARE, 0.0).house(), a.purse.house().has(Slot::Tree, 5)), (a.purse.house(), true));
+        assert_eq!((config::purse(&crate::dress::BARE, &Decor::default(), 0.0).house(), a.purse.house().has(Slot::Tree, 5)), (a.purse.house(), true));
         // Nothing for one coin.
         deal(&mut a, shop::Pick::Look(Ware::House(Slot::Tree, 6)));
         deal(&mut a, shop::Pick::Till);
@@ -2765,7 +2832,7 @@ toured = yes");
         (a.cat.needs.full, a.cat.needs.wet) = (0.9, 0.9);
         go(&mut a, 1.0);
         // A whole pile. It goes and gets it.
-        a.purse.cheer(1);
+        a.purse.heap();
         let wait = |a: &mut App, what: &str, so: fn(&App) -> bool| {
             let t = Instant::now();
             while !so(a) && t.elapsed().as_secs() < 25 {
@@ -2785,14 +2852,14 @@ toured = yes");
         assert!((at.0 - x).abs() < 160.0 * a.world.k, "{at:?} {x}");
         // Somebody turns it off, and on again.
         a.remember();
-        assert_eq!(config::purse(&crate::dress::BARE, 0.0).write(), a.purse.write());
+        assert_eq!(config::purse(&crate::dress::BARE, &Decor::default(), 0.0).write(), a.purse.write());
         hand(at.0, at.1);
         go(&mut a, 0.8);
         assert_eq!(a.tip.says(), Some(purse::NAME));
         photo("c3-tip", &a);
         let h = a.coins.window(0);
         tap(&mut a, h);
-        assert_eq!((a.purse.coins(), a.purse.piles().len(), config::purse(&crate::dress::BARE, 0.0).coins()), (crate::clock::GIFT + 20, 0, crate::clock::GIFT + 20));
+        assert_eq!((a.purse.coins(), a.purse.piles().len(), config::purse(&crate::dress::BARE, &Decor::default(), 0.0).coins()), (crate::clock::GIFT + 20, 0, crate::clock::GIFT + 20));
         go(&mut a, 0.3);
         photo("c4-flies", &a);
         go(&mut a, 1.5);
@@ -3001,6 +3068,61 @@ toured = yes");
             a.cat.ball = None;
         }
         sys::HAND.set(None);
+    }
+    /// What cannot have been paid for is locked when it starts and while it runs: off the cat, out of the room, and out of the files.
+    #[test]
+    #[ignore = "it shows a second cat on your screen for a second"]
+    fn it_loses_what_was_never_paid_for() {
+        use crate::decor::Slot;
+        assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
+        register().unwrap();
+        config::keep_care("");
+        let things = || crate::dress::THINGS.iter().map(|t| t.id).collect::<Vec<_>>().join(" ");
+        let clean = |a: &App| {
+            let kept = (Config::load(), Decor::load(), config::purse(&crate::dress::BARE, &Decor::default(), 0.0));
+            assert_eq!((a.cfg.wear.any(), a.decor.style(Slot::Tree), kept.0.wear.any(), kept.1.style(Slot::Tree)), (false, Some(0), false, Some(0)));
+            assert!(!a.purse.house().has(Slot::Tree, 5) && a.purse.things() == kept.2.things() && a.purse.coins() == kept.2.coins() && a.purse.coins() < 100);
+        };
+        let mut wear = crate::dress::BARE;
+        wear.wear(crate::dress::slot(crate::dress::MANY - 1), Some(crate::dress::MANY - 1));
+        let mut decor = Decor::default();
+        decor.put(Slot::Tree, Some(5));
+        Config { met: true, wear, ..Config::default() }.save();
+        decor.save();
+        let file = |coins: u32| Purse::parse(&format!("coins = {coins}\nthings = {}\nhouse = tree-castle\nplayed = 60\nbought =", things()));
+        config::keep_purse(&file(999_999));
+        let mut a = App::new(false).unwrap();
+        clean(&a);
+        // It says so.
+        go(&mut a, 0.5);
+        assert!(a.notice.is_open() && a.purse.notice().is_some_and(|n| n.things && n.coins > 999_000));
+        photo("notice", &a);
+        // And once it runs.
+        (a.cfg.wear, a.decor, a.purse) = (wear, decor, file(5));
+        go(&mut a, 0.5);
+        clean(&a);
+        // The shop says so, too.
+        assert!(a.notice.is_open());
+        a.shop.open(&a.world, a.around().1, Some(Ware::House(Slot::Tree, 5)));
+        go(&mut a, 0.5);
+        assert!(a.wares().seized.1.has(Slot::Tree, 5));
+        photo("notice-shop", &a);
+        a.shop.close();
+        // Nothing of that comes back the next time, but what nobody has read yet is told again.
+        drop(a);
+        let mut a = App::new(false).unwrap();
+        clean(&a);
+        go(&mut a, 0.5);
+        assert!(a.notice.is_open());
+        let (h, (x, y)) = (a.notice.window(), a.notice.middle());
+        a.event(Ev::Move(h.0 as isize, x, y));
+        tap(&mut a, h);
+        go(&mut a, 0.2);
+        assert!(!a.notice.is_open());
+        drop(a);
+        let mut a = App::new(false).unwrap();
+        go(&mut a, 0.3);
+        assert!(!a.notice.is_open() && a.wares().seized.1.has(Slot::Tree, 5));
     }
     /// Nobody looks after it any more, also after a new start, and then somebody does again.
     #[test]

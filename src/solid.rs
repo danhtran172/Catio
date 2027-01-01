@@ -99,7 +99,7 @@ pub struct Bone {
     pub ra: f32,
     pub rb: f32,
     /// How softly it melts into what came before it in its limb.
-    soft: f32,
+    pub soft: f32,
     /// Limb 0 is the trunk. The others melt into the trunk, but not into each other. See `LOOSE`.
     limb: u8,
     pub part: u8,
@@ -289,7 +289,7 @@ fn melt(a: f32, b: f32, k: f32) -> f32 {
 /// How softly a limb melts into the trunk.
 const JOINT: f32 = 5.0;
 /// How far around something to wear it gets darker.
-const SHADE: f32 = 8.0;
+const SHADE: f32 = 10.0;
 /// Limbs from this one on are no part of the body: they touch it, and do not melt into it.
 pub const LOOSE: u8 = 6;
 /// How much they shine by themselves.

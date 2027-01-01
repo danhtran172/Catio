@@ -1,5 +1,6 @@
 //! What the user chose, one `name = value` a line. A line that makes no sense is passed over.
 use crate::breed;
+use crate::decor::Decor;
 use crate::dress::{Outfit, BARE};
 use crate::life::Mood;
 use crate::mind::Mind;
@@ -161,11 +162,11 @@ pub fn keep_mind(m: &Mind) {
 pub fn care() -> String {
     std::fs::read_to_string(dir().join("care.txt")).unwrap_or_default()
 }
-/// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears, and so many seconds it has been with you.
-pub fn purse(on: &Outfit, with_you: f64) -> Purse {
+/// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears, `d` what stands in the room, and so many seconds it has been with you.
+/// However that came there, nobody takes it away again, as long as all of it together can be: see `Purse::caught`.
+pub fn purse(on: &Outfit, d: &Decor, with_you: f64) -> Purse {
     let mut p = Purse::parse(&std::fs::read_to_string(dir().join("purse.txt")).unwrap_or_default());
-    let less = p.counts(with_you);
-    if p.keeps(on) || less {
+    if p.keeps(on) | p.stands(d) | p.counts(with_you) {
         keep_purse(&p);
     }
     p
@@ -184,6 +185,16 @@ pub fn ticket() -> Option<String> {
 }
 pub fn keep_ticket(t: &str) {
     put("park", t);
+}
+/// What the server of the codes knows this computer by: a number out of nowhere, made when there is something to ask. See `gift`.
+pub fn machine() -> String {
+    let fine = |t: &str| t.len() == 36 && t.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-');
+    if let Some(t) = std::fs::read_to_string(dir().join("gift.txt")).ok().map(|t| t.trim().to_string()).filter(|t| fine(t)) {
+        return t;
+    }
+    let new = unsafe { windows::Win32::System::Com::CoCreateGuid() }.map_or(String::new(), |g| format!("{g:?}").to_lowercase());
+    put("gift", &new);
+    new
 }
 /// What you have been shown. See `guide`.
 pub fn lessons() -> String {

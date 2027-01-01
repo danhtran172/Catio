@@ -1,6 +1,6 @@
 //! The settings, on a card of their own: a few choices, and below them what is on or off.
 use crate::config::{Config, Lang};
-use crate::gift::Slip;
+use crate::gift::{Came, Slip};
 use crate::life::Mood;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen};
 use crate::room::{Colours, Do, DARK, FONT, ICONS, YARN};
@@ -19,7 +19,7 @@ pub enum Item {
     Guide,
     /// Which version it is, and whether there is a newer one.
     Update,
-    /// Where a code is written, and the button that hands it in. Both stay with the card until the code is right.
+    /// Where a code is written, and the button that hands it in.
     Code,
     Redeem,
     /// All of the looking after it.
@@ -52,7 +52,7 @@ const MEANS: [(&str, &str); 4] = [
 ];
 const KEPT: (&str, &str) = ("Turn it on again and all is as you left it.", "Bật lại thì mọi thứ y như lúc bạn tắt.");
 const SAY: f32 = 17.0;
-/// That a code is wrong, on the light card and on the dark one.
+/// That a code brings nothing, on the light card and on the dark one.
 const WRONG: [u32; 2] = [0xb0402a, 0xe9785c];
 
 const SWITCHES: [Item; 2] = [Item::Nest, Item::Autostart];
@@ -111,7 +111,7 @@ impl Prefs {
             Item::Autostart => Do::Autostart(!self.autostart),
             Item::Guide => Do::Guide,
             Item::Update => Do::Update,
-            Item::Code | Item::Redeem => Do::Bunny,
+            Item::Code | Item::Redeem => Do::Redeem,
             Item::Care => Do::Care(!self.care),
         }
     }
@@ -171,11 +171,13 @@ impl Prefs {
                 if slip.typing || at {
                     pen.round_edge(r, 13.0, 1.2, if slip.typing { ink(YARN) } else { Ink(c.dim, 0.7) });
                 }
-                let (says, weight, colour) = match slip.came {
-                    Some(true) => (t("Bunny Cat unlocked", "Đã mở Mèo thỏ"), 650, c.text),
-                    Some(false) => (t("Wrong code", "Code không đúng"), 400, WRONG[(c.card == DARK.card) as usize]),
-                    None if slip.text.is_empty() && !slip.typing => (t("Enter code", "Nhập code"), 400, c.dim),
-                    None => (slip.text.as_str(), 650, c.text),
+                let answer = slip.came.map(|came| answer(came, vi));
+                let (says, weight, colour) = match (slip.came, &answer) {
+                    (Some(Came::Asking), Some(says)) => (says.as_str(), 400, c.dim),
+                    (Some(came), Some(says)) if came.good() => (says.as_str(), 650, c.text),
+                    (_, Some(says)) => (says.as_str(), 400, WRONG[(c.card == DARK.card) as usize]),
+                    _ if slip.text.is_empty() && !slip.typing => (t("Enter code", "Nhập code"), 400, c.dim),
+                    _ => (slip.text.as_str(), 650, c.text),
                 };
                 // A long one gets smaller, so that it stays in its place.
                 let size = 12.5 * ((r.w - 24.0) / pen.wide(says, FONT, 12.5, weight).max(1.0)).min(1.0);
@@ -187,7 +189,7 @@ impl Prefs {
                 continue;
             }
             if what == Item::Redeem {
-                let ready = !slip.text.is_empty();
+                let ready = !slip.text.is_empty() && slip.came != Some(Came::Asking);
                 pen.round_box(r, 13.0, ink(if ready { YARN } else { c.track }));
                 if at {
                     pen.round_edge(r, 13.0, 1.2, Ink(c.dim, 0.7));
@@ -208,6 +210,23 @@ impl Prefs {
             }
             pen.oval(if on { s.right() - 11.0 } else { s.x + 11.0 }, s.y + 11.0, 7.8, 7.8, ink(if on { 0xffffff } else { c.dim }));
         }
+    }
+}
+/// What came of a code, in a few words: there is not much room.
+fn answer(came: Came, vi: bool) -> String {
+    let t = |en: &str, viet: &str| if vi { viet.to_string() } else { en.to_string() };
+    match came {
+        Came::Asking => t("Checking…", "Đang kiểm tra…"),
+        Came::Bunny => t("Bunny Cat unlocked", "Đã mở Mèo thỏ"),
+        Came::Coins(_, n) => t(&format!("{n} coins for you"), &format!("Nhận được {n} xu")),
+        Came::Wrong => t("Wrong code", "Code không đúng"),
+        Came::Twice => t("Already redeemed", "Bạn nhận code này rồi"),
+        Came::Gone => t("All used up", "Code đã hết lượt"),
+        Came::Late => t("Code expired", "Code đã hết hạn"),
+        Came::Newer => t("Update Catio first", "Cần cập nhật Catio"),
+        Came::Slow => t("Try again in an hour", "Thử lại sau 1 tiếng"),
+        Came::Silent => t("No connection", "Không có mạng"),
+        Came::Broken => t("Try again later", "Lỗi, thử lại sau"),
     }
 }
 /// The line with the version: what a click brings if there is a new one, and how it stands.

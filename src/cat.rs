@@ -61,8 +61,8 @@ fn fed(b: &Fur, shape: f32) -> Fur {
 // Parts of the body.
 pub const TRUNK: u8 = 0;
 const NECK: u8 = 1;
-const HEAD: u8 = 2;
-const EAR: u8 = 3;
+pub const HEAD: u8 = 2;
+pub const EAR: u8 = 3;
 pub const FRONT: u8 = 4;
 pub const BACK: u8 = 5;
 const TAIL: u8 = 6;
@@ -607,7 +607,7 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
         }
     }
     if l.wear.any() {
-        let clothes = Fit { body: &bones[..own], head, skull: skull.0, size, spine: spine.0, floor: p.scruff <= 0.5 && !l.behind }.sew(&l.wear);
+        let clothes = Fit { body: &bones[..own], head, skull: skull.0, size, spine: spine.0, floor: p.scruff <= 0.5 && !l.behind, t: l.t }.sew(&l.wear);
         bones.extend(clothes);
     }
     Body { l, bones, trunk, spine, skull, head, size, dot: 1.0 / scale, detail, palms }
@@ -1245,11 +1245,11 @@ pub fn crown(l: &Look) -> P {
 
 /// So much higher the ears of a rabbit reach than those of a cat.
 pub const EARS: f32 = 24.0;
-/// The same, but above its ears too, if they are long: for what has to be read.
+/// The same, but above its ears too, if they are long, and above a cloud: for what has to be read.
 pub fn above(l: &Look) -> P {
     let up = |ear: f32| (1.0 - 0.85 * ear.abs()).clamp(0.0, 1.0);
     let (x, y) = crown(l);
-    (x, y - if l.breed.hare() { EARS * up(l.pose.ear_l).max(up(l.pose.ear_r)) } else { 0.0 })
+    (x, y - dress::aloft(&l.wear) - if l.breed.hare() { EARS * up(l.pose.ear_l).max(up(l.pose.ear_r)) } else { 0.0 })
 }
 
 /// Where it holds something in its mouth.
@@ -1470,7 +1470,7 @@ pub fn paint_empty(pen: &Pen, wear: &Outfit, i: usize, r: Box2) {
     let (w, h) = (r.w * k, r.h * k);
     let key = vec![i as u32, wear.dye(i), w.to_bits(), h.to_bits()];
     let p = EMPTY.with_borrow_mut(|all| {
-        if all.len() > 60 {
+        if all.len() > 2 * crate::dress::MANY {
             all.clear();
         }
         all.entry(key)
@@ -1796,6 +1796,11 @@ mod tests {
         }
         (all, all - largest)
     }
+    /// What has nothing in the air.
+    fn fast(mut o: crate::dress::Outfit) -> crate::dress::Outfit {
+        (0..3).filter(|s| o.worn(*s).is_some_and(dress::loose)).collect::<Vec<_>>().into_iter().for_each(|s| o.wear(s, None));
+        o
+    }
     /// Each thing alone, on a thin cat and a round one, whichever way it looks.
     #[test]
     fn things_can_be_seen_with_nobody_in_them() {
@@ -1810,7 +1815,7 @@ mod tests {
     }
     #[test]
     fn nothing_it_wears_floats_beside_it() {
-        for i in 0..crate::dress::MANY {
+        for i in (0..crate::dress::MANY).filter(|i| !dress::loose(*i)) {
             for act in [Act::Sit, Act::Walk, Act::Loaf, Act::Sleep, Act::Beg, Act::Belly] {
                 for (b, shape, face) in [("sphynx", 1.0, 0.0), ("fold", 3.0, 1.0)] {
                     let l = Look { wear: BARE.only(Some(i)), shape, face, ..look(find(b, ""), act, 1.0) };
@@ -1824,7 +1829,7 @@ mod tests {
     #[test]
     fn it_stays_in_one_piece_whatever_it_wears() {
         for (i, act) in [Act::Arch, Act::Sit, Act::Walk, Act::Loaf, Act::Side, Act::Run, Act::Beg, Act::Arch].into_iter().enumerate() {
-            for (b, wear) in [("moggy", dressed(i)), ("persian", dressed(i + 9)), ("van", dressed(i + 18))] {
+            for (b, wear) in [("moggy", dressed(i)), ("persian", dressed(i + 9)), ("van", dressed(i + 18))].map(|(b, o)| (b, fast(o))) {
                 let p = picture_by(&Look { wear, ..look(find(b, ""), act, 1.0) }, 1.0, (150.0, 260.0), |s, b| render(s, b));
                 let (all, off) = floats(&p);
                 assert!(off <= 3, "{b} {act:?}: {off} of {all} dots float");
@@ -1876,6 +1881,37 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:?}");
+    }
+    /// A cloud hangs over its head, clear of its ears, whatever it does; and none of the weather jumps from one picture to the next.
+    #[test]
+    fn the_weather_goes_on_and_keeps_its_place() {
+        let up = seen(V(0.0, 1.0, 0.0));
+        let worn = |id: &str| BARE.only(crate::dress::known(id));
+        for act in Act::ALL.iter().copied().filter(|a| *a != Act::Peek) {
+            for b in ["moggy", "fold"] {
+                let l = Look { wear: worn("raincloud"), ..look(find(b, ""), act, 1.0) };
+                let body = build(&l, 1.0);
+                let cloud = body.bones.iter().find(|b| b.part >= crate::dress::FIRST).unwrap();
+                let low = cloud.balls().iter().map(|(p, _)| p.dot(up)).fold(f32::MAX, f32::min);
+                let ears = body.bones.iter().filter(|b| matches!(b.part, HEAD | EAR)).flat_map(|b| [(b.a, b.ra), (b.a + b.along, b.rb)]).map(|(p, r)| p.dot(up) + r).fold(f32::MIN, f32::max);
+                assert!(low > ears - 0.5 && low < ears + 45.0, "{b} {act:?}: {low} over {ears}");
+            }
+        }
+        for id in ["raincloud", "cloud", "tornado"] {
+            let at = |t: f32| picture(&Look { pose: of(find("moggy", "")).pose(Act::Sit, 0.0, 0.0), t, wear: worn(id), ..look(find("moggy", ""), Act::Sit, 0.0) }, 1.0, (150.0, 260.0));
+            let spot = |p: &crate::solid::Picture, x: i32, y: i32| {
+                let (x, y) = (x - p.x, y - p.y);
+                if (0..p.w as i32).contains(&x) && (0..p.h as i32).contains(&y) { p.dots[(y as usize * p.w + x as usize) * 4 + 3] as i32 } else { 0 }
+            };
+            // How much of its outline is another one a moment later.
+            let moves = |a: f32, b: f32| {
+                let (a, b) = (at(a), at(b));
+                (60..260).flat_map(|y| (60..240).map(move |x| (x, y))).filter(|(x, y)| (spot(&a, *x, *y) - spot(&b, *x, *y)).abs() > 128).count()
+            };
+            let most = (0..60).map(|i| moves(i as f32 * 0.09, i as f32 * 0.09 + 0.02)).max();
+            assert!(most < Some(110), "{id}: {most:?}");
+            assert!(id == "cloud" || moves(0.3, 0.8) > 20, "{id}");
+        }
     }
     /// When it lies down its soles are there as soon as the paws are, and never blink.
     #[test]

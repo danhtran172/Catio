@@ -22,7 +22,7 @@ TAU = math.tau
 # Further away than this it is all the same.
 FAR = 4.0
 # Tiles that only say where a pattern is.
-MASKS = ("hibiscus", "fronds", "waves", "brocade")
+MASKS = ("hibiscus", "fronds", "waves", "brocade", "rind", "seeds")
 
 
 def cat(x, y, z):

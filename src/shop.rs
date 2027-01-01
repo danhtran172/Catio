@@ -101,6 +101,8 @@ pub struct Now {
     pub coins: u32,
     pub things: [bool; MANY],
     pub yours: Yours,
+    /// What was taken away again, because it cannot have been paid for.
+    pub seized: ([bool; MANY], Yours),
     pub decor: Decor,
     /// The room is there.
     pub room: bool,
@@ -111,6 +113,13 @@ impl Now {
             Ware::Wear(i) => self.things[i],
             Ware::House(s, i) => self.yours.has(s, i),
         }
+    }
+    fn gone(&self, w: Ware) -> bool {
+        !self.has(w)
+            && match w {
+                Ware::Wear(i) => self.seized.0[i],
+                Ware::House(s, i) => self.seized.1.has(s, i),
+            }
     }
     /// It is on the cat, or stands in the room.
     fn uses(&self, w: Ware) -> bool {
@@ -145,6 +154,7 @@ const WIDE: f32 = GRID + 3.0 * CELL.0 + 10.0 + STAGE.w + 14.0;
 const HIGH: f32 = 420.0;
 pub const SIZE: (f32, f32) = (WIDE, HIGH);
 const TILL: Box2 = bx(STAGE.x + 12.0, STAGE.y + STAGE.h - 48.0, STAGE.w - 24.0, 36.0);
+const SEIZED: u32 = 0xb3402a;
 const GROWS: f32 = 0.13;
 /// Seconds in which it goes round once by itself.
 const ROUND: f32 = 9.0;
@@ -559,7 +569,10 @@ impl Shop {
         let mut wear = dress::BARE;
         wear.wear(0, Some(3));
         let things = std::array::from_fn(|i| THINGS[i].price == 0 || i == 3);
-        let now = Now { vi: true, who: (0, 4), shape: 1.0, mop: 0.0, young: 0.0, wear, coins: 28, things, yours, decor, room: true };
+        let mut seized = ([false; MANY], Yours::default());
+        (seized.0[dress::of(0).nth(5).unwrap()], seized.0[dress::of(0).nth(7).unwrap()]) = (true, true);
+        seized.1.take(Slot::Tree, 3);
+        let now = Now { vi: true, who: (0, 4), shape: 1.0, mop: 0.0, young: 0.0, wear, coins: 28, things, yours, seized, decor, room: true };
         let house = |s: Slot, i| Some(Ware::House(s, i));
         let first = |shelf: usize, n: usize| stock(shelf).get(n).copied();
         let some = [
@@ -739,6 +752,8 @@ fn paint(pen: &Pen, v: &View, pictures: &Pictures, scene: &(usize, usize, Vec<u8
                     Ware::Wear(i) => {
                         // The part of the cat it is for, from near.
                         let (k, up) = [(1.08, 57.0), (1.5, 33.0), (1.12, 24.0)][dress::slot(i)];
+                        // From further away, if it hangs over its head.
+                        let (k, up) = if dress::aloft(&dress::BARE.only(Some(i))) > 0.0 { (0.78, 70.0) } else { (k, up) };
                         let near = bx(x - 31.0, place.y - 2.0, 62.0, 62.0);
                         pen.round_box(near, 9.0, ink(moon));
                         pen.within(near, |pen| {
@@ -749,6 +764,14 @@ fn paint(pen: &Pen, v: &View, pictures: &Pictures, scene: &(usize, usize, Vec<u8
                         pen.round_edge(bx(near.x - 2.0, near.y - 2.0, near.w + 4.0, near.h + 4.0), 11.0, 4.0, ink(back));
                     }
                     _ => put(pen, pictures, now, w, place),
+                }
+                if now.gone(w) {
+                    let text = t("Seized", "Đã thu hồi");
+                    let wide = pen.wide(text, FONT, 10.5, 650) + 27.0;
+                    let tag = bx(x - wide / 2.0, place.bottom() - 15.0, wide, 17.0);
+                    pen.round_box(tag, 8.5, ink(SEIZED));
+                    pen.text("\u{E72E}", bx(tag.x + 6.0, tag.y, 11.0, tag.h), ICONS, 9.0, 400, Align::Center, ink(0xffffff));
+                    pen.text(text, bx(tag.x + 20.0, tag.y - 0.5, wide, tag.h), FONT, 10.5, 650, Align::Left, ink(0xffffff));
                 }
                 let name = w.name(now.vi);
                 let size = 12.0 * ((r.w - 4.0) / pen.wide(name, FONT, 12.0, 650)).min(1.0);
@@ -858,7 +881,7 @@ mod tests {
     use crate::world::sample;
 
     fn now(coins: u32) -> Now {
-        Now { vi: true, who: (0, 0), shape: 1.0, mop: 0.0, young: 0.0, wear: dress::BARE, coins, things: std::array::from_fn(|i| THINGS[i].price == 0), yours: Yours::default(), decor: Decor::default(), room: true }
+        Now { vi: true, who: (0, 0), shape: 1.0, mop: 0.0, young: 0.0, wear: dress::BARE, coins, things: std::array::from_fn(|i| THINGS[i].price == 0), yours: Yours::default(), seized: ([false; MANY], Yours::default()), decor: Decor::default(), room: true }
     }
     fn shop() -> Shop {
         let mut s = Shop::new(&Studio::new().unwrap(), w!("Static")).unwrap();

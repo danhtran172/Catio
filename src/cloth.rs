@@ -1,4 +1,4 @@
-//! What was modelled in Blender for the cat to wear, by `art/wear.py`, `hats.py`, `necks.py` and `coats.py`: things that keep their shape as blocks of points that know how far it is
+//! What was modelled in Blender for the cat to wear, by `art/wear.py`, `hats.py`, `necks.py`, `coats.py`, `garden.py` and `sky.py`: things that keep their shape as blocks of points that know how far it is
 //! to the surface, and cloth that follows the body as tiles of real stitches.
 use crate::sheet;
 use crate::solid::V;
@@ -86,8 +86,17 @@ pub enum Piece {
     Lifepack,
     Shell,
     Patch,
+    // From `art/garden.py`.
+    Tomato,
+    Root,
+    Bunch,
+    Tops,
+    Plume,
+    Vine,
+    // From `art/sky.py`.
+    Cloud,
 }
-const PIECES: usize = 57;
+const PIECES: usize = 64;
 
 /// Where a point lies between others: the first of them, and how far it is on the way to the next one, along each side; and how far outside of the block.
 struct Cell {
@@ -135,7 +144,7 @@ impl Block {
             "frog", "pirate", "flowers", "headphones", "nonla", "peaked", "deep", "disc", "fringe", "links", "medal", "pearls", "pearl", "lei",
             "bandana", "necktie", "ruff", "bib", "locket", "fishtag", "spikes", "camera", "moon", "leaves",
             "boa", "charm", "hood", "cords", "placket", "collar", "obi", "tulle", "beewing", "wing",
-            "plate", "backpack", "lifepack", "shell", "patch"
+            "plate", "backpack", "lifepack", "shell", "patch", "tomato", "root", "bunch", "tops", "plume", "vine", "cloud"
         ];
         let (png, shape) = files[p as usize];
         ALL[p as usize].get_or_init(|| Block::open(png, shape)).as_ref()
@@ -213,14 +222,18 @@ pub enum Tile {
     Fronds,
     Waves,
     Brocade,
+    Carrot,
+    Rind,
+    Seeds,
 }
-const TILES: usize = 15;
+const TILES: usize = 18;
 const DOTS: usize = 128;
 /// The same tile smaller and smaller, so that nothing flickers or gets jagged when it is far away.
 fn tile(t: Tile) -> Option<&'static Vec<Vec<f32>>> {
     static ALL: [OnceLock<Option<Vec<Vec<f32>>>>; TILES] = [const { OnceLock::new() }; TILES];
     macro_rules! files { ($($f:literal),+) => { [$(include_bytes!(concat!("../res/wear/tile-", $f, ".png")) as &[u8]),+] }; }
-    let files: [&[u8]; TILES] = files!["knit", "rib", "cable", "jersey", "cape", "paws", "twill", "flannel", "quilt", "fleece", "scales", "hibiscus", "fronds", "waves", "brocade"];
+    let files: [&[u8]; TILES] =
+        files!["knit", "rib", "cable", "jersey", "cape", "paws", "twill", "flannel", "quilt", "fleece", "scales", "hibiscus", "fronds", "waves", "brocade", "carrot", "rind", "seeds"];
     ALL[t as usize]
         .get_or_init(|| {
             let dots = sheet::plain(files[t as usize], DOTS as u32, DOTS as u32).ok()?;
@@ -269,6 +282,7 @@ mod tests {
         Piece::Pearl, Piece::Lei, Piece::Bandana, Piece::Necktie, Piece::Ruff, Piece::Bib, Piece::Locket, Piece::Fishtag, Piece::Spikes,
         Piece::Camera, Piece::Moon, Piece::Leaves, Piece::Boa, Piece::Charm, Piece::Hood, Piece::Cords, Piece::Placket, Piece::Collar,
         Piece::Obi, Piece::Tulle, Piece::Beewing, Piece::Wing, Piece::Plate, Piece::Backpack, Piece::Lifepack, Piece::Shell, Piece::Patch,
+        Piece::Tomato, Piece::Root, Piece::Bunch, Piece::Tops, Piece::Plume, Piece::Vine, Piece::Cloud,
     ];
     #[test]
     fn every_block_is_whole_and_closed() {
@@ -291,7 +305,7 @@ mod tests {
     }
     #[test]
     fn a_tile_goes_on_without_a_seam_and_fades_when_it_is_small() {
-        for t in [Tile::Knit, Tile::Rib, Tile::Cable, Tile::Jersey, Tile::Cape, Tile::Twill, Tile::Flannel, Tile::Quilt, Tile::Fleece, Tile::Scales] {
+        for t in [Tile::Knit, Tile::Rib, Tile::Cable, Tile::Jersey, Tile::Cape, Tile::Twill, Tile::Flannel, Tile::Quilt, Tile::Fleece, Tile::Scales, Tile::Carrot] {
             for i in 0..40 {
                 let v = i as f32 / 40.0;
                 assert!((woven(t, 0.9999, v, 0.0) - woven(t, 1.0001, v, 0.0)).abs() < 0.05, "{t:?} {v}");
