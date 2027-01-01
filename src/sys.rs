@@ -13,6 +13,39 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub fn alt() -> bool {
     unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
 }
+/// The text in the clipboard, if there is any.
+pub fn copied() -> String {
+    // By hand: for these few calls it is not worth it to build more of `windows`.
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(h: isize) -> i32;
+        fn GetClipboardData(what: u32) -> *mut core::ffi::c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalLock(m: *mut core::ffi::c_void) -> *const u16;
+        fn GlobalSize(m: *mut core::ffi::c_void) -> usize;
+        fn GlobalUnlock(m: *mut core::ffi::c_void) -> i32;
+    }
+    const UNICODE: u32 = 13;
+    let mut text = String::new();
+    unsafe {
+        if OpenClipboard(0) == 0 {
+            return text;
+        }
+        let m = GetClipboardData(UNICODE);
+        let p = if m.is_null() { std::ptr::null() } else { GlobalLock(m) };
+        if !p.is_null() {
+            // Nobody has to end it with a zero.
+            let all = std::slice::from_raw_parts(p, GlobalSize(m) / 2);
+            text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or_default());
+            GlobalUnlock(m);
+        }
+        CloseClipboard();
+    }
+    text
+}
 #[cfg(test)]
 thread_local! {
     /// A hand that is not yours, for a trial on the real bar.

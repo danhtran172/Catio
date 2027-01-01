@@ -1,8 +1,9 @@
 //! The settings, on a card of their own: a few choices, and below them what is on or off.
 use crate::config::{Config, Lang};
+use crate::gift::Slip;
 use crate::life::Mood;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen};
-use crate::room::{Colours, Do, FONT, ICONS, YARN};
+use crate::room::{Colours, Do, DARK, FONT, ICONS, YARN};
 use crate::sys;
 use crate::update::{self, State, Version, Why};
 
@@ -18,6 +19,9 @@ pub enum Item {
     Guide,
     /// Which version it is, and whether there is a newer one.
     Update,
+    /// Where a code is written, and the button that hands it in. Both stay with the card until the code is right.
+    Code,
+    Redeem,
     /// All of the looking after it.
     Care,
 }
@@ -48,6 +52,8 @@ const MEANS: [(&str, &str); 4] = [
 ];
 const KEPT: (&str, &str) = ("Turn it on again and all is as you left it.", "Bật lại thì mọi thứ y như lúc bạn tắt.");
 const SAY: f32 = 17.0;
+/// That a code is wrong, on the light card and on the dark one.
+const WRONG: [u32; 2] = [0xb0402a, 0xe9785c];
 
 const SWITCHES: [Item; 2] = [Item::Nest, Item::Autostart];
 fn choices() -> [Vec<Item>; 3] {
@@ -61,9 +67,15 @@ fn choices() -> [Vec<Item>; 3] {
 pub fn high() -> f32 {
     care() + LINE + (MEANS.len() + 1) as f32 * SAY
 }
-/// How far down the switch for the care is, below all the others, the way back to the guide and the version.
+/// How far down the switch for the care is, below all the others, the way back to the guide, the version and the code.
 fn care() -> f32 {
-    CHOICES * ROW + 2.0 * GAP + (SWITCHES.len() + 2) as f32 * LINE
+    CHOICES * ROW + 2.0 * GAP + (SWITCHES.len() + 3) as f32 * LINE
+}
+/// The place for a code and its button, in the last line before that.
+fn code(x: f32, y: f32, wide: f32) -> [(Box2, Item); 2] {
+    let y = y + CHOICES * ROW + GAP + (SWITCHES.len() + 2) as f32 * LINE + 3.0;
+    let button = bx(x + wide - 80.0, y, 72.0, 26.0);
+    [(bx(x + LEFT, y, button.x - 6.0 - x - LEFT, 26.0), Item::Code), (button, Item::Redeem)]
 }
 /// The bar behind the choices of a row.
 fn bar(i: usize, x: f32, y: f32, wide: f32) -> Box2 {
@@ -78,8 +90,10 @@ pub fn spots(x: f32, y: f32, wide: f32) -> Vec<(Box2, Item)> {
         to.extend(of.into_iter().enumerate().map(|(j, what)| (bx(all.x + 2.0 + j as f32 * w, all.y + 2.0, w, 26.0), what)));
     }
     to.push((bx(x, y + care(), wide, LINE), Item::Care));
+    let code = code(x, y, wide);
     let y = y + CHOICES * ROW + GAP;
     to.extend(SWITCHES.iter().chain([&Item::Guide, &Item::Update]).enumerate().map(|(i, what)| (bx(x, y + i as f32 * LINE, wide, LINE), *what)));
+    to.extend(code);
     to
 }
 
@@ -97,6 +111,7 @@ impl Prefs {
             Item::Autostart => Do::Autostart(!self.autostart),
             Item::Guide => Do::Guide,
             Item::Update => Do::Update,
+            Item::Code | Item::Redeem => Do::Bunny,
             Item::Care => Do::Care(!self.care),
         }
     }
@@ -107,12 +122,13 @@ impl Prefs {
             Item::Lang(l) => vi == (l == Lang::Vi),
             Item::Nest => self.nest,
             Item::Autostart => self.autostart,
-            Item::Guide | Item::Update => false,
+            Item::Guide | Item::Update | Item::Code | Item::Redeem => false,
             Item::Care => self.care,
         }
     }
-    /// `over` is what the pointer or the keyboard is at.
-    pub fn paint(&self, pen: &Pen, c: &Colours, x: f32, y: f32, wide: f32, over: Option<Item>, vi: bool) {
+    /// `over` is what the pointer or the keyboard is at, and `slip` the code as far as it is written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&self, pen: &Pen, c: &Colours, x: f32, y: f32, wide: f32, over: Option<Item>, slip: &Slip, vi: bool) {
         let t = |en: &'static str, viet: &'static str| if vi { viet } else { en };
         for (i, name) in [t("Corner", "Góc ngồi"), t("Temper", "Tính nết"), t("Language", "Ngôn ngữ")].into_iter().enumerate() {
             pen.text(name, bx(x + 8.0, y + i as f32 * ROW, LEFT - 8.0, ROW), FONT, 13.0, 400, Align::Left, ink(c.text));
@@ -147,6 +163,36 @@ impl Prefs {
                 } else {
                     pen.text(&says, bx(r.x + r.w * 0.4, r.y, r.w * 0.6 - 10.0, r.h), FONT, 12.0, 400, Align::Right, ink(if at { c.text } else { c.dim }));
                 }
+                continue;
+            }
+            if what == Item::Code {
+                pen.text(name, bx(x + 8.0, r.y - 3.0, LEFT - 8.0, LINE), FONT, 13.0, 400, Align::Left, ink(c.text));
+                pen.round_box(r, 13.0, ink(c.track));
+                if slip.typing || at {
+                    pen.round_edge(r, 13.0, 1.2, if slip.typing { ink(YARN) } else { Ink(c.dim, 0.7) });
+                }
+                let (says, weight, colour) = match slip.came {
+                    Some(true) => (t("Bunny Cat unlocked", "Đã mở Mèo thỏ"), 650, c.text),
+                    Some(false) => (t("Wrong code", "Code không đúng"), 400, WRONG[(c.card == DARK.card) as usize]),
+                    None if slip.text.is_empty() && !slip.typing => (t("Enter code", "Nhập code"), 400, c.dim),
+                    None => (slip.text.as_str(), 650, c.text),
+                };
+                // A long one gets smaller, so that it stays in its place.
+                let size = 12.5 * ((r.w - 24.0) / pen.wide(says, FONT, 12.5, weight).max(1.0)).min(1.0);
+                pen.text(says, bx(r.x + 12.0, r.y, r.w - 16.0, r.h), FONT, size, weight, Align::Left, ink(colour));
+                if slip.typing && slip.came.is_none() {
+                    let x = r.x + 13.0 + pen.wide(says, FONT, size, weight);
+                    pen.line(&[(x, r.y + 6.0), (x, r.bottom() - 6.0)], 1.4, ink(c.text));
+                }
+                continue;
+            }
+            if what == Item::Redeem {
+                let ready = !slip.text.is_empty();
+                pen.round_box(r, 13.0, ink(if ready { YARN } else { c.track }));
+                if at {
+                    pen.round_edge(r, 13.0, 1.2, Ink(c.dim, 0.7));
+                }
+                pen.text(name, r, FONT, 12.5, 650, Align::Center, ink(if ready { 0x2b211a } else { c.dim }));
                 continue;
             }
             pen.text(name, bx(r.x + 8.0, r.y, r.w - 60.0, r.h), FONT, 13.0, 400, Align::Left, ink(c.text));
@@ -199,6 +245,8 @@ pub fn name(i: Item, vi: bool) -> &'static str {
         Item::Autostart => ("Start with Windows", "Mở cùng Windows"),
         Item::Guide => ("See the guide again", "Xem lại hướng dẫn"),
         Item::Update => ("New versions", "Bản mới"),
+        Item::Code => ("Gift code", "Code quà"),
+        Item::Redeem => ("Redeem", "Nhận"),
         Item::Care => ("Look after the cat", "Chế độ nuôi mèo"),
     };
     if vi {

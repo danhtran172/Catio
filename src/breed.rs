@@ -369,6 +369,13 @@ pub static BREEDS: [Breed; 17] = [
     },
 ];
 
+impl Breed {
+    /// Nobody is told about it before they have entered its code: see `gift`. It is the last one, so all the others keep their places without it.
+    pub fn secret(&self) -> bool {
+        self.id == "rabbit"
+    }
+}
+
 /// A breed, and one of its coats.
 pub type Who = (usize, usize);
 
@@ -415,6 +422,8 @@ mod tests {
             }
         }
         assert_eq!(find("dragon", "green"), (0, 0));
+        // Only the last one is hidden.
+        assert!(BREEDS.iter().enumerate().all(|(i, b)| b.secret() == (i + 1 == BREEDS.len())));
     }
     #[test]
     fn cats_from_before_are_still_the_same() {

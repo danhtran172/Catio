@@ -229,8 +229,9 @@ impl Cat {
         self.outside() && self.care.relieves
     }
     /// How eagerly it looks for coins, and the more so the more agile it is. Not at all while it has other worries.
+    /// Fast asleep it is as when it fell asleep, and what comes of it waits in the purse.
     pub fn zeal(&self) -> f32 {
-        let worries = self.deep() || self.temper.moody() || self.needs.starving() || self.needs.thirst() >= PARCHED;
+        let worries = self.temper.moody() || self.needs.starving() || self.needs.thirst() >= PARCHED;
         if worries { 0.0 } else { crate::purse::zeal(self.mind.bond.level()) * self.needs.quick() }
     }
     /// So many levels fonder of you than it has ever been. Only once for each of them.
@@ -1619,7 +1620,51 @@ mod tests {
         c.temper.cross = 0.0;
         c.lull();
         until(&mut c, &w, &HERE, 20.0, |_| false);
+        assert!(c.deep() && c.zeal() > 1.25, "{}", c.zeal());
+        c.needs.full = 0.0;
         assert!(c.deep() && c.zeal() == 0.0);
+    }
+    /// Whatever waits to be brought, and wherever it was when you sent it to bed: it lies there until you wake it, and then it brings all of it at once.
+    #[test]
+    fn fast_asleep_it_fetches_nothing() {
+        let hand = Sense { pointer: (900.0, 500.0), ..HERE };
+        let h = Habits { guests: true, ..H };
+        for seed in 1..10 {
+            let (mut c, w) = cat(seed);
+            let mut p = crate::purse::Purse::default();
+            p.cheer(1);
+            c.care.due = p.due();
+            match seed % 3 {
+                0 => {}
+                1 => c.goes_out(),
+                _ => {
+                    c.goes_out();
+                    assert!(until(&mut c, &w, &hand, 80.0, |c| if seed % 2 == 0 { c.outside() } else { c.care.load.is_some() }).is_some());
+                }
+            }
+            c.lull();
+            assert!(until(&mut c, &w, &hand, 60.0, |c| c.deep() && !c.beds).is_some(), "{seed}");
+            let x = c.x;
+            for _ in 0..2 * 3600 * 20 + 1200 {
+                p.live(0.05, c.zeal(), c.deep());
+                c.care.due = p.due();
+                c.step(0.05, &w, &h, &hand);
+                assert!(c.deep() && c.act == Act::Sleep && c.x == x && c.care.laid.is_none() && c.guest.is_none(), "{seed} {:?} {}", c.act, c.x - x);
+            }
+            let all = p.due().unwrap();
+            assert!(all >= 3 * crate::clock::PILE, "{all}");
+            c.poke();
+            let mut fed = None;
+            for _ in 0..600 * 20 {
+                (c.needs.full, c.needs.wet) = (0.9, 0.9);
+                c.step(0.05, &w, &H, &hand);
+                fed = c.care.laid.take();
+                if fed.is_some() {
+                    break;
+                }
+            }
+            assert_eq!(fed.map(|f| f.1), Some(all), "{seed} {:?}", c.act);
+        }
     }
     /// Some hours with cats that are looked after, by somebody who picks up what they bring. It is as much as it should be,
     /// and being good to them does not make it more.

@@ -29,6 +29,8 @@ pub struct Config {
     pub lang: Lang,
     /// The window with the breeds has been shown once.
     pub met: bool,
+    /// You have entered the code for the breed that is hidden.
+    pub bunny: bool,
     /// What it has on, and the colours of all its clothes.
     pub wear: Outfit,
 }
@@ -47,6 +49,7 @@ impl Default for Config {
             care: true,
             lang: Lang::Vi,
             met: false,
+            bunny: false,
             wear: BARE,
         }
     }
@@ -91,12 +94,15 @@ impl Config {
                 "care" => c.care = v != "no",
                 "language" => c.lang = if v == "en" { Lang::En } else { Lang::Vi },
                 "met" => c.met = v == "yes",
+                "opened" => c.bunny = v == "rabbit",
                 "colours" => v.split_whitespace().for_each(|w| c.wear.read(w, false)),
                 "wears" => v.split_whitespace().for_each(|w| c.wear.read(w, true)),
                 _ => {}
             }
         }
         (c.breed, c.coat) = breed::find(who.0, who.1);
+        // Whoever had it before it was hidden keeps it.
+        c.bunny |= breed::BREEDS[c.breed].secret();
         c
     }
     pub fn who(&self) -> breed::Who {
@@ -109,7 +115,7 @@ impl Config {
     pub fn write(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         format!(
-            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\ncushion = {}\ncare = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n",
+            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\ncushion = {}\ncare = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n{}",
             self.name,
             breed::BREEDS[self.breed].id,
             breed::of(self.who()).id,
@@ -120,7 +126,9 @@ impl Config {
             if self.lang == Lang::Vi { "vi" } else { "en" },
             yes(self.met),
             self.wear.write_dyes(),
-            self.wear.write()
+            self.wear.write(),
+            // Who has not opened anything is not told that there is something.
+            if self.bunny { "opened = rabbit\n" } else { "" }
         )
     }
     pub fn load() -> Config {
@@ -153,10 +161,11 @@ pub fn keep_mind(m: &Mind) {
 pub fn care() -> String {
     std::fs::read_to_string(dir().join("care.txt")).unwrap_or_default()
 }
-/// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears.
-pub fn purse(on: &Outfit) -> Purse {
+/// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears, and so many seconds it has been with you.
+pub fn purse(on: &Outfit, with_you: f64) -> Purse {
     let mut p = Purse::parse(&std::fs::read_to_string(dir().join("purse.txt")).unwrap_or_default());
-    if p.keeps(on) {
+    let less = p.counts(with_you);
+    if p.keeps(on) || less {
         keep_purse(&p);
     }
     p
@@ -211,9 +220,13 @@ mod tests {
             care: false,
             lang: Lang::En,
             met: true,
+            bunny: true,
             wear,
         };
         assert_eq!(Config::parse(&c.write()), c);
+        assert!(!Config::default().write().contains("rabbit"));
+        // From before it was hidden.
+        assert!(Config::parse("breed = rabbit\ncoat = dutch").bunny && !Config::parse("breed = moggy").bunny);
         assert_eq!(Config::parse(&Config::default().write()), Config::default());
     }
     #[test]

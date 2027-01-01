@@ -295,7 +295,7 @@ impl App {
         cat.diary.since(cat.mind.days);
         let mut kitchen = Kitchen::new(&studio, CAT)?;
         kitchen.read(&care);
-        let mut purse = config::purse(&cfg.wear);
+        let mut purse = config::purse(&cfg.wear, cat.diary.with_you);
         let decor = Decor::load();
         if purse.stands(&decor) {
             // However it came there, nobody takes it away again.
@@ -1311,6 +1311,7 @@ impl App {
             Do::Autostart(on) => return sys::set_autostart(on),
             Do::Update => return update::press(self.plugin),
             Do::Lang(l) => c.lang = l,
+            Do::Bunny => c.bunny = true,
             Do::Close => return self.close(),
             Do::Guide => {
                 self.guide.lessons = Lessons::default();
@@ -2144,6 +2145,43 @@ mod tests {
         a.event(Ev::Down(h.0 as isize));
         a.event(Ev::Up);
     }
+    /// Written into the settings, a code opens the hidden breed for good. `CATIO_CODE` is the real one, if somebody wants to try that.
+    #[test]
+    #[ignore = "it shows a second cat on your screen for some seconds"]
+    fn a_code_brings_the_hidden_breed() {
+        assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
+        register().unwrap();
+        let mut a = App::new(false).unwrap();
+        a.icon(false);
+        hand(a.world.left + 600.0, a.world.top + 200.0);
+        (a.greets, a.cfg.met, a.cfg.bunny, a.cfg.breed, a.cfg.coat) = (None, true, false, 0, 0);
+        a.cfg.save();
+        a.card.open(card::Kind::Settings, &a.world, (600.0, 400.0, 640.0, 440.0));
+        go(&mut a, 0.4);
+        let press = |a: &mut App, p: card::Pick| {
+            let ((x, y), h) = (a.card.middle(p), a.card.window());
+            a.event(Ev::Move(h.0 as isize, x, y));
+            tap(a, h);
+            go(a, 0.4);
+        };
+        let (code, redeem) = (card::Pick::Set(crate::prefs::Item::Code), card::Pick::Set(crate::prefs::Item::Redeem));
+        let last = card::Pick::Breed(breed::BREEDS.len() - 1);
+        for (text, good) in [("nope".to_string(), false), (std::env::var("CATIO_CODE").unwrap_or(crate::gift::TRIAL.into()), true)] {
+            press(&mut a, code);
+            text.encode_utf16().for_each(|c| a.card.letter(c));
+            press(&mut a, redeem);
+            assert_eq!((a.cfg.bunny, Config::load().bunny), (good, good));
+            assert!(a.card.is(card::Kind::Settings));
+            photo(if good { "k1-right" } else { "k0-wrong" }, &a);
+            press(&mut a, card::Pick::Breeds);
+            assert_eq!(a.card.place(&[last]).is_some(), good);
+            press(&mut a, if good { last } else { card::Pick::Back });
+        }
+        press(&mut a, card::Pick::Coat(0));
+        press(&mut a, card::Pick::Adopt);
+        let c = Config::load();
+        assert!(breed::BREEDS[c.breed].secret() && c.bunny && a.cfg == c);
+    }
     /// The left button is enough, on the paw and on the cat that lies on it, and the menu leads to the wardrobe and the room.
     #[test]
     #[ignore = "it shows a second cat on your screen for some seconds"]
@@ -2241,7 +2279,7 @@ mod tests {
             assert_eq!((a.cfg.wear.worn(slot), Config::load().wear.worn(slot)), (Some(i), Some(i)));
         }
         // Not its clocks: they have gone on since.
-        let kept = config::purse(&crate::dress::BARE);
+        let kept = config::purse(&crate::dress::BARE, 0.0);
         assert_eq!((a.purse.coins(), kept.coins(), kept.things()), (5, 5, a.purse.things()));
         // What is yours costs nothing any more, off and on again.
         press(&mut a, card::Pick::Parts);
@@ -2611,7 +2649,7 @@ toured = yes");
         deal(&mut a, shop::Pick::Till);
         photo("r1-bought", &a);
         assert_eq!((a.purse.coins(), a.decor.style(Slot::Tree), Decor::load().style(Slot::Tree)), (1, Some(5), Some(5)));
-        assert_eq!((config::purse(&crate::dress::BARE).house(), a.purse.house().has(Slot::Tree, 5)), (a.purse.house(), true));
+        assert_eq!((config::purse(&crate::dress::BARE, 0.0).house(), a.purse.house().has(Slot::Tree, 5)), (a.purse.house(), true));
         // Nothing for one coin.
         deal(&mut a, shop::Pick::Look(Ware::House(Slot::Tree, 6)));
         deal(&mut a, shop::Pick::Till);
@@ -2747,14 +2785,14 @@ toured = yes");
         assert!((at.0 - x).abs() < 160.0 * a.world.k, "{at:?} {x}");
         // Somebody turns it off, and on again.
         a.remember();
-        assert_eq!(config::purse(&crate::dress::BARE).write(), a.purse.write());
+        assert_eq!(config::purse(&crate::dress::BARE, 0.0).write(), a.purse.write());
         hand(at.0, at.1);
         go(&mut a, 0.8);
         assert_eq!(a.tip.says(), Some(purse::NAME));
         photo("c3-tip", &a);
         let h = a.coins.window(0);
         tap(&mut a, h);
-        assert_eq!((a.purse.coins(), a.purse.piles().len(), config::purse(&crate::dress::BARE).coins()), (crate::clock::GIFT + 20, 0, crate::clock::GIFT + 20));
+        assert_eq!((a.purse.coins(), a.purse.piles().len(), config::purse(&crate::dress::BARE, 0.0).coins()), (crate::clock::GIFT + 20, 0, crate::clock::GIFT + 20));
         go(&mut a, 0.3);
         photo("c4-flies", &a);
         go(&mut a, 1.5);

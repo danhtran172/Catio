@@ -152,6 +152,9 @@ pub const PILES: usize = 3;
 /// There is one to win at the stove that often, and so much it is worth.
 pub const BAKES: f32 = 20.0 * MINUTE;
 pub const TREAT: u32 = 2;
+/// Nobody comes by more than that in an hour, whatever they do: it is 37 at the very most, with a cat that is as fond of you and as agile as can be and every one from the stove.
+/// Whoever turns the numbers above has to look at this one. What is more than that, and no present, did not come from the cat: see `Purse::honest`.
+pub const HOURLY: u32 = 40;
 /// It waits that long for an occasion to bring them. Then it goes and gets them, and is gone from and to.
 pub const PUTS_OFF: f32 = 2.0 * MINUTE;
 pub const FETCHES: (f32, f32) = (5.0, 8.0);

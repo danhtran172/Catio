@@ -26,6 +26,8 @@ pub struct Purse {
     /// What it has found and not brought yet: a few each, and whole piles.
     few: u32,
     whole: u32,
+    /// What has come together while it was fast asleep. It brings all of that at once.
+    slept: u32,
     /// And what it has for its birthday.
     party: u32,
     /// How many of them there have been. Nothing: nobody has counted yet.
@@ -34,6 +36,11 @@ pub struct Purse {
     finds: f32,
     bakes: f32,
     together: f32,
+    /// For so many seconds it could find some. Nothing: nobody has counted yet.
+    played: Option<f64>,
+    /// How many came as presents, whatever the time: for a level, for a birthday. And how many you have spent.
+    gifts: u32,
+    spent: u32,
     /// Which of `THINGS` are yours.
     things: [bool; MANY],
     /// And what for the room.
@@ -43,7 +50,7 @@ pub struct Purse {
 }
 impl Default for Purse {
     fn default() -> Purse {
-        Purse { coins: GIFT, piles: vec![], few: 0, whole: 0, party: 0, birthdays: None, finds: 0.0, bakes: BAKES, together: 0.0, things: std::array::from_fn(|i| THINGS[i].price == 0), house: Yours::default(), dishes: DISHES.map(|price| price == 0) }
+        Purse { coins: GIFT, piles: vec![], few: 0, whole: 0, slept: 0, party: 0, birthdays: None, finds: 0.0, bakes: BAKES, together: 0.0, played: None, gifts: 0, spent: 0, things: std::array::from_fn(|i| THINGS[i].price == 0), house: Yours::default(), dishes: DISHES.map(|price| price == 0) }
     }
 }
 /// How eagerly a cat that is well looks for coins.
@@ -62,29 +69,56 @@ impl Purse {
     pub fn piles(&self) -> &[Pile] {
         &self.piles
     }
-    /// Time goes by. `zeal` is 0 for a cat that has other worries, and `deep` is one that is fast asleep.
+    /// As many as can have come by now: what there is to begin with, the presents, and `HOURLY` for every hour, with the one that has just begun.
+    fn most(&self) -> Option<u64> {
+        let hours = (self.played? / HOUR as f64).ceil().max(1.0) as u64;
+        Some(GIFT as u64 + self.gifts as u64 + hours.saturating_mul(HOURLY as u64))
+    }
+    /// Whatever is more than that, with what has been spent, somebody has written there. It goes away again. What was bought stays,
+    /// and as long as that was too much nothing new is kept either. True if there was any.
+    fn honest(&mut self) -> bool {
+        let Some(most) = self.most() else { return false };
+        let left = most.saturating_sub(self.spent as u64).min(MOST as u64) as u32;
+        let less = self.coins > left;
+        self.coins = self.coins.min(left);
+        less
+    }
+    /// From now on the hours count. A purse from before that has been here as long as the cat, which may have become as fond of you as can be;
+    /// what was spent meanwhile nobody knows, and it is not held against you. True if there were too many in it.
+    pub fn counts(&mut self, with_you: f64) -> bool {
+        if self.played.is_none() {
+            self.played = Some(with_you);
+            self.gifts = Level::Family as u32 * PILE + self.birthdays.unwrap_or(0).min(9) * PARTY;
+        }
+        self.honest()
+    }
+    /// Time goes by. `zeal` is 0 for a cat that has other worries, and `deep` is one that is fast asleep: it goes nowhere,
+    /// and what there would have been meanwhile waits for the next time it goes, together with what it had not brought yet.
     pub fn live(&mut self, dt: f32, zeal: f32, deep: bool) {
         self.bakes = (self.bakes + dt).min(BAKES);
-        if deep {
-            return;
-        }
+        self.played = self.played.map(|s| s + dt as f64);
+        self.honest();
         self.together += dt;
         if self.together >= TOGETHER {
             self.together -= TOGETHER;
             self.whole += 1;
         }
-        if self.piles.len() + self.few as usize >= PILES {
-            return;
+        if self.piles.len() + (self.few as usize) < PILES {
+            self.finds += dt * zeal;
+            if self.finds >= FINDS {
+                self.finds -= FINDS;
+                self.few += 1;
+            }
         }
-        self.finds += dt * zeal;
-        if self.finds >= FINDS {
-            self.finds -= FINDS;
-            self.few += 1;
+        if deep {
+            self.slept = (self.slept + self.whole * PILE + self.few * FEW).min(MOST);
+            (self.whole, self.few) = (0, 0);
         }
     }
     /// It is fonder of you than ever, by so many levels.
     pub fn cheer(&mut self, levels: u32) {
         self.whole += levels;
+        self.gifts = (self.gifts + levels * PILE).min(MOST);
     }
     /// It has had so many birthdays. One more than the last time is a party, also if the day itself has gone by; true if this was one.
     pub fn turns(&mut self, birthdays: u32) -> bool {
@@ -92,6 +126,7 @@ impl Purse {
         let more = birthdays > *last;
         *last = birthdays.max(*last);
         self.party += more as u32;
+        self.gifts = (self.gifts + more as u32 * PARTY).min(MOST);
         more
     }
     /// What it would bring next, if there is room for it.
@@ -99,19 +134,23 @@ impl Purse {
         match () {
             _ if self.piles.len() >= PILES => None,
             _ if self.party > 0 => Some(PARTY),
+            _ if self.slept > 0 => Some(self.slept),
             _ if self.whole > 0 => Some(PILE),
             _ => (self.few > 0).then_some(FEW),
         }
     }
     /// It has put so many down there, or right beside that if something is in the way. `taken`: from where to where, like the place itself.
     pub fn lay(&mut self, at: f32, n: u32, taken: &[(f32, f32)]) {
-        let from = match n {
-            PARTY => &mut self.party,
-            PILE => &mut self.whole,
-            _ => &mut self.few,
-        };
         // Only what it has found.
-        let Some(left) = from.checked_sub(1) else { return };
+        let (from, much) = match n {
+            0 => return,
+            _ if n == self.slept => (&mut self.slept, n),
+            PARTY => (&mut self.party, 1),
+            PILE => (&mut self.whole, 1),
+            FEW => (&mut self.few, 1),
+            _ => return,
+        };
+        let Some(left) = from.checked_sub(much) else { return };
         *from = left;
         let free = |x: f32| self.piles.iter().all(|p| (p.at - x).abs() >= APART) && taken.iter().all(|t| x < t.0 || x > t.1);
         let at = at.clamp(0.02, 0.98);
@@ -129,8 +168,11 @@ impl Purse {
     pub fn baked(&self) -> bool {
         self.bakes >= BAKES
     }
-    /// There is one right now.
+    /// There is one right now. Before its time it is a present.
     pub fn bake(&mut self) {
+        if !self.baked() {
+            self.gifts = (self.gifts + TREAT).min(MOST);
+        }
         self.bakes = BAKES;
     }
     /// You have won it.
@@ -144,9 +186,9 @@ impl Purse {
     }
     /// This thing is yours from now on, if you do not have it and can pay for it. Otherwise nothing changes.
     pub fn buy(&mut self, i: usize) -> bool {
-        let Some(left) = self.coins.checked_sub(THINGS[i].price).filter(|_| !self.things[i]) else { return false };
-        (self.coins, self.things[i]) = (left, true);
-        true
+        let paid = !self.things[i] && self.pay(THINGS[i].price);
+        self.things[i] |= paid;
+        paid
     }
     /// What it wears is yours, however it came by it: there was a time when all of this was free. True if that is news.
     pub fn keeps(&mut self, on: &Outfit) -> bool {
@@ -160,20 +202,20 @@ impl Purse {
     /// The same with something new to cook.
     pub fn learn(&mut self, f: Food) -> bool {
         let i = f as usize;
-        let Some(left) = self.coins.checked_sub(DISHES[i]).filter(|_| !self.dishes[i]) else { return false };
-        (self.coins, self.dishes[i]) = (left, true);
-        true
+        let paid = !self.dishes[i] && self.pay(DISHES[i]);
+        self.dishes[i] |= paid;
+        paid
     }
     pub fn house(&self) -> Yours {
         self.house
     }
     /// The same with something for the room.
     pub fn furnish(&mut self, s: Slot, style: usize) -> bool {
-        let price = s.styles()[style].price;
-        let Some(left) = self.coins.checked_sub(price).filter(|_| !self.house.has(s, style)) else { return false };
-        self.coins = left;
-        self.house.take(s, style);
-        true
+        let paid = !self.house.has(s, style) && self.pay(s.styles()[style].price);
+        if paid {
+            self.house.take(s, style);
+        }
+        paid
     }
     /// What stands in the room is yours. True if that is news.
     pub fn stands(&mut self, d: &Decor) -> bool {
@@ -181,8 +223,16 @@ impl Purse {
         Slot::ALL.into_iter().filter_map(|s| Some((s, d.style(s)?))).for_each(|(s, i)| self.house.take(s, i));
         self.house != was
     }
+    /// Only with what is honestly there. False if that is not enough, and then nothing is gone.
+    fn pay(&mut self, price: u32) -> bool {
+        self.honest();
+        let Some(left) = self.coins.checked_sub(price) else { return false };
+        (self.coins, self.spent) = (left, self.spent.saturating_add(price));
+        true
+    }
     fn put(&mut self, n: u32) {
-        self.coins = (self.coins + n).min(MOST);
+        self.honest();
+        self.coins = self.coins.saturating_add(n).min(MOST);
     }
 
     /// Lines for the file.
@@ -191,7 +241,8 @@ impl Purse {
         let things = THINGS.iter().zip(self.things).filter(|t| t.1).map(|t| t.0.id).collect::<Vec<_>>().join(" ");
         let dishes = Food::ALL.iter().filter(|f| self.dishes[**f as usize]).map(|f| f.id()).collect::<Vec<_>>().join(" ");
         let birthdays = self.birthdays.map_or(String::new(), |n| format!("birthdays = {n}\n"));
-        format!("coins = {}\nthings = {things}\ndishes = {dishes}\nhouse = {}\nfound = {}\nwhole = {}\nparty = {}\nfinds = {:.0}\nbakes = {:.0}\ntogether = {:.0}\n{birthdays}{piles}", self.coins, self.house.write(), self.few, self.whole, self.party, self.finds, self.bakes, self.together)
+        let played = self.played.map_or(String::new(), |s| format!("played = {s:.0}\n"));
+        format!("coins = {}\nthings = {things}\ndishes = {dishes}\nhouse = {}\nfound = {}\nwhole = {}\nslept = {}\nparty = {}\nfinds = {:.0}\nbakes = {:.0}\ntogether = {:.0}\ngifts = {}\nspent = {}\n{played}{birthdays}{piles}", self.coins, self.house.write(), self.few, self.whole, self.slept, self.party, self.finds, self.bakes, self.together, self.gifts, self.spent)
     }
     /// What cannot be read stays as it is for somebody new.
     pub fn parse(text: &str) -> Purse {
@@ -203,18 +254,22 @@ impl Purse {
                 ("coins", Some(n), _) => p.coins = n.min(MOST),
                 ("found", Some(n), _) => p.few = n.min(PILES as u32),
                 ("whole", Some(n), _) => p.whole = n.min(9),
+                ("slept", Some(n), _) => p.slept = n.min(MOST),
                 ("party", Some(n), _) => p.party = n.min(9),
                 // Not `years`: those were of its age, before birthdays went by the calendar.
                 ("birthdays", Some(n), _) => p.birthdays = Some(n),
                 ("finds", _, Some(s)) => p.finds = s.clamp(0.0, FINDS),
                 ("bakes", _, Some(s)) => p.bakes = s.clamp(0.0, BAKES),
                 ("together", _, Some(s)) => p.together = s.clamp(0.0, TOGETHER),
+                ("played", ..) => p.played = v.parse::<f64>().ok().filter(|s| s.is_finite()).map(|s| s.max(0.0)),
+                ("gifts", Some(n), _) => p.gifts = n.min(MOST),
+                ("spent", Some(n), _) => p.spent = n,
                 ("things", ..) => v.split_whitespace().filter_map(dress::known).for_each(|i| p.things[i] = true),
                 ("dishes", ..) => Food::ALL.iter().filter(|f| v.split_whitespace().any(|id| id == f.id())).for_each(|f| p.dishes[*f as usize] = true),
                 ("house", ..) => p.house.read(v),
                 ("pile", ..) if p.piles.len() < PILES => {
                     let of = v.split_once(' ').and_then(|(at, n)| Some((at.parse::<f32>().ok().filter(|a| a.is_finite())?, n.trim().parse::<u32>().ok()?)));
-                    p.piles.extend(of.filter(|o| o.1 > 0).map(|(at, n)| Pile { at: at.clamp(0.02, 0.98), n: n.min(PARTY) }));
+                    p.piles.extend(of.filter(|o| o.1 > 0).map(|(at, n)| Pile { at: at.clamp(0.02, 0.98), n: n.min(MOST) }));
                 }
                 _ => {}
             }
@@ -253,10 +308,128 @@ mod tests {
         let mut p = Purse::default();
         some(&mut p, 0.9 * TOGETHER, 0.0, false);
         assert_eq!((p.due(), p.finds), (None, 0.0));
-        // Fast asleep not even the time together counts.
-        let was = p.together;
-        some(&mut p, 5.0 * HOUR, 1.0, true);
-        assert_eq!((p.due(), p.finds, p.together), (None, 0.0, was));
+        // Nor in its sleep, but the time together counts there as well.
+        some(&mut p, 0.2 * TOGETHER, 0.0, true);
+        assert_eq!((p.due(), p.finds), (Some(PILE), 0.0));
+    }
+    /// It is not sent for them one by one afterwards: all of it is one pile, and as much as it would have been without the sleep.
+    #[test]
+    fn what_comes_while_it_is_fast_asleep_waits_for_the_next_time() {
+        // Something it had not brought yet goes with it.
+        let mut p = Purse { few: 2, whole: 1, ..Purse::default() };
+        some(&mut p, 8.0 * HOUR + 60.0, 1.0, true);
+        let all = 2 * FEW + PILE + 8 * PILE + 16 * FEW;
+        assert_eq!((p.due(), p.few, p.whole, p.coins), (Some(all), 0, 0, GIFT));
+        // Awake it goes on finding some, and that comes after it. Turned off in between nothing is lost.
+        some(&mut p, FINDS, 1.0, false);
+        p = Purse::parse(&p.write());
+        assert_eq!(p.due(), Some(all));
+        p.lay(0.5, all, &[]);
+        p = Purse::parse(&p.write());
+        assert_eq!((p.piles.len(), p.piles[0].n, p.due()), (1, all, Some(FEW)));
+        // Once, and never more than there is.
+        p.lay(0.7, all, &[]);
+        p.lay(0.7, 0, &[]);
+        assert_eq!(p.piles.len(), 1);
+        p.pick(0);
+        assert_eq!(p.coins, GIFT + all);
+        // As many as one of the other piles, it is still all there.
+        let mut p = Purse { slept: PARTY, party: 1, whole: 1, ..Purse::default() };
+        while let Some(n) = p.due() {
+            p.lay(0.5, n, &[]);
+            p.pick(0);
+        }
+        assert_eq!(p.coins, GIFT + 2 * PARTY + PILE);
+        // Three piles on the bar: it looks for no more, as ever.
+        let mut p = Purse { few: 3, ..Purse::default() };
+        (0..3).for_each(|_| p.lay(0.5, FEW, &[]));
+        some(&mut p, 0.9 * TOGETHER, 1.0, true);
+        assert_eq!((p.slept, p.finds), (0, 0.0));
+    }
+    /// Four hours are 160, and what is more than that goes: also what you had to begin with and the presents are yours, and no more.
+    #[test]
+    fn more_than_the_hours_can_bring_goes_away() {
+        let most = |p: &Purse| GIFT + 4 * HOURLY + p.gifts;
+        let new = || Purse { played: Some(4.0 * HOUR as f64), ..Purse::default() };
+        for (coins, left) in [(0, 0), (160, 160), (GIFT + 160, GIFT + 160), (GIFT + 161, GIFT + 160), (MOST, GIFT + 160), (u32::MAX, GIFT + 160)] {
+            let mut p = Purse { coins, ..new() };
+            assert_eq!((p.counts(0.0), p.coins), (coins > left, left));
+            assert!(!p.counts(0.0));
+        }
+        // At once, and before one can buy anything with it.
+        let mut p = Purse { coins: MOST, ..new() };
+        let dear = (0..MANY).filter(|i| THINGS[*i].price > 0);
+        let n = dear.filter(|i| p.buy(*i)).count();
+        assert!(n > 0 && n < MANY - 1 && p.spent + p.coins == most(&p), "{n} {} {}", p.spent, p.coins);
+        // Written there again, what has been spent counts too.
+        p.coins = MOST;
+        p.pick(0);
+        p.live(0.0, 0.0, false);
+        assert_eq!(p.spent + p.coins, most(&p));
+        // And in the file.
+        let mut p = Purse::parse(&new().write().replace("coins = 30", "coins = 5000"));
+        assert!(p.counts(0.0) && p.coins == GIFT + 160);
+        // Presents come on top.
+        let mut p = Purse { coins: GIFT + 160, birthdays: Some(0), ..new() };
+        p.cheer(2);
+        assert!(p.turns(1));
+        while let Some(n) = p.due() {
+            p.lay(0.5, n, &[]);
+            p.pick(0);
+        }
+        assert!(!p.counts(0.0) && p.coins == GIFT + 160 + 2 * PILE + PARTY);
+    }
+    /// Nobody can do better than this, and nobody loses one of them: as fond as can be, as agile as can be, all picked up, and always at the stove.
+    #[test]
+    fn nobody_loses_what_the_cat_has_brought() {
+        for (deep, buys) in [(false, false), (false, true), (true, false)] {
+            let mut p = Purse { birthdays: Some(0), ..Purse::default() };
+            p.counts(0.0);
+            (p.gifts, p.coins) = (0, GIFT);
+            let mut all = GIFT;
+            for s in 0..100 * 3600 {
+                let asleep = deep && s / 3600 % 10 < 8;
+                p.live(1.0, zeal(Level::Family) * FASTER, asleep);
+                if s % 90_000 == 50 {
+                    p.cheer(1);
+                    p.turns(s / 90_000 + 1);
+                }
+                if p.baked() {
+                    p.won();
+                    all += TREAT;
+                }
+                while let Some(n) = p.due().filter(|_| !asleep) {
+                    p.lay(0.5, n, &[]);
+                    all += p.pick(0).unwrap().n;
+                }
+                if buys {
+                    _ = (0..MANY).any(|i| p.buy(i));
+                }
+                if s % 5000 == 0 {
+                    p = Purse::parse(&p.write());
+                }
+                assert_eq!(p.coins + p.spent, all, "{s}");
+            }
+            let an_hour = (all - GIFT - p.gifts) as f32 / 100.0;
+            assert!((36.0..HOURLY as f32).contains(&an_hour), "{an_hour}");
+        }
+    }
+    /// It knows nothing of the hours, so they are those of the cat, and it may have got every present there is.
+    #[test]
+    fn a_purse_from_before_keeps_what_it_can_have_found() {
+        let of = |coins: u32, hours: f64| {
+            let mut p = Purse::parse(&format!("coins = {coins}\nbirthdays = 1"));
+            p.counts(hours * HOUR as f64);
+            p.coins
+        };
+        assert_eq!((of(399, 19.3), of(37 * 50, 50.0)), (399, 37 * 50));
+        assert_eq!(of(MOST, 10.0), GIFT + 5 * PILE + PARTY + 10 * HOURLY);
+        // Only once: afterwards it counts by itself, whatever the cat says.
+        let mut p = Purse::parse("coins = 5");
+        p.counts(0.0);
+        p = Purse::parse(&p.write());
+        p.coins = 900;
+        assert!(p.counts(1e9) && p.coins == GIFT + 5 * PILE + HOURLY);
     }
     #[test]
     fn no_more_than_three_piles_wait_for_you() {
@@ -419,7 +592,7 @@ mod tests {
         let mut house = Yours::default();
         house.read("tree-castle corner-tent rug-nothing");
         assert!(house.has(Slot::Tree, 5) && house.has(Slot::Corner, 4));
-        let p = Purse { coins: 123, piles: vec![Pile { at: 0.25, n: 3 }, Pile { at: 0.75, n: 20 }], few: 1, whole: 2, party: 1, birthdays: Some(2), finds: 812.0, bakes: 77.0, together: 3000.0, things: std::array::from_fn(|i| i % 3 == 0), house, dishes: [true, false, true, false, false, true] };
+        let p = Purse { coins: 123, piles: vec![Pile { at: 0.25, n: 3 }, Pile { at: 0.75, n: 20 }], few: 1, whole: 2, slept: 47, party: 1, birthdays: Some(2), finds: 812.0, bakes: 77.0, together: 3000.0, played: Some(7210.0), gifts: 240, spent: 66, things: std::array::from_fn(|i| i % 3 == 0), house, dishes: [true, false, true, false, false, true] };
         assert_eq!(Purse::parse(&p.write()), p);
         assert_eq!(Purse::parse(&Purse::default().write()), Purse::default());
     }
@@ -427,8 +600,8 @@ mod tests {
     fn nonsense_is_passed_over() {
         assert_eq!(Purse::parse(""), Purse::default());
         assert_eq!(Purse::parse("coins = -5\nthings = crown bell,\nfinds = NaN\npile = here 3\npile = 0.5\npile = 0.5 0\n???"), Purse::default());
-        let p = Purse::parse("coins = 7\nwhole = x\npile = 9 9999\npile = 0.1 3\npile = 0.2 3\npile = 0.3 3");
-        assert_eq!((p.coins, p.whole, p.piles.len(), p.piles[0]), (7, 0, 3, Pile { at: 0.98, n: PARTY }));
+        let p = Purse::parse("coins = 7\nwhole = x\npile = 9 9999999\npile = 0.1 3\npile = 0.2 3\npile = 0.3 3");
+        assert_eq!((p.coins, p.whole, p.piles.len(), p.piles[0]), (7, 0, 3, Pile { at: 0.98, n: MOST }));
         assert_eq!(Purse::parse("coins = 4000000000").coins, MOST);
     }
 }

@@ -38,7 +38,9 @@ Về tới nơi, nó ngậm xu đi lại gần con trỏ, thả xuống thanh, n
 
 **Lanh lẹ** nhân thêm vào đó. Mỗi món ăn làm mèo lanh lẹ thêm, thang 100: hạt khô 5, hạt trộn cá 10, pate gà 15, pate cá ngừ 25, cá nục 35, cá hồi 50. Lanh lẹ 100 thì đồng hồ chạy × 1,5, lanh lẹ 0 thì × 1 như bảng trên. Thức 1 giờ thì còn một nửa, ngủ thì chậm một nửa. Nhờ vậy mỗi món giữ mèo ở một mức riêng: ăn toàn hạt khô khoảng 6, toàn cá hồi khoảng 62. Cho ăn không ra xu, chỉ làm mèo tìm nhanh hơn, và mèo ăn hạt khô không bị thiệt so với trước.
 
-**Đồng hồ đứng yên** khi app tắt, mèo ngủ sâu, đói hoặc khát hẳn, đang cọc, hoặc đã có 3 cọc xu nằm chờ.
+**Đồng hồ đứng yên** khi app tắt, mèo đói hoặc khát hẳn, đang cọc, hoặc đã có 3 cọc xu nằm chờ.
+
+**Ngủ sâu** thì mèo nằm yên, không đi lấy xu. Đồng hồ vẫn chạy, xu tìm được và xu mỗi giờ cộng dồn lại. Khi được gọi dậy, lần đi lấy kế tiếp nó tha về tất cả trong một cọc.
 
 Mèo chỉ đi tha khi bạn còn ở máy (chuột hoặc phím trong 60 giây gần nhất), không có app toàn màn hình, và nó không đang bận ăn, xin hay chơi. Chưa đủ điều kiện thì nó đợi, xu không mất.
 
@@ -161,7 +163,7 @@ Số này đã gồm cọc 20 xu mỗi giờ và mỗi lần lên mức tình c�
 
 **Lưu:** `purse.txt` là của chủ, dùng chung cho mọi con mèo, cùng kiểu `tên = giá trị` như các file kia. Trong đó có số xu, các đồng hồ, số cọc đang nằm, món đã mua, đồ trang trí đang dùng. Mức tình cảm cao nhất từng đạt nằm trong `care.txt` của từng con. Đồ đang mặc hiện nằm trong `settings.txt`, và chuyển sang file của từng con khi làm phần Đón mèo. Mua xong hoặc nhặt xong là ghi ngay. Dòng nào hỏng thì bỏ qua, không mất các dòng khác.
 
-File là chữ thường nên ai cũng sửa số xu được. Chấp nhận, vì chỉ ảnh hưởng máy của họ.
+File là chữ thường nên ai cũng sửa được, và Cheat Engine sửa được số xu trong bộ nhớ. Từ 01/01/2027 có một phép đối chiếu (`Purse::honest`): số xu đang có cộng số đã tiêu không được hơn `30 xu ban đầu + quà + 40 xu × số giờ app chạy`, giờ đang dở tính tròn một giờ. Quà là 20 xu mỗi mức tình cảm và 200 xu sinh nhật. Phần dư bị trừ ngay, trước cả khi mua được gì; đồ đã mua thì giữ. Người chơi giỏi nhất được khoảng 37 xu mỗi giờ nên không bao giờ bị trừ nhầm. Ví từ bản cũ lấy số giờ của con mèo làm mốc và coi như đã nhận đủ quà tình cảm. Ai sửa luôn số giờ (`played`) trong file thì vẫn qua được.
 
 **Mặc đồ đã xong.** Đồ vừa 16 giống ở 5 dáng và mọi tư thế. Mặc đủ ba món thì vẽ một hình trên taskbar mất 2,3 đến 3,4 ms, không mặc gì là 1,3 đến 2,0 ms, xù lông là 11 đến 16 ms. Đo bằng test `how_long`.
 

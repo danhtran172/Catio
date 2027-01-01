@@ -80,7 +80,7 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - Kibble you can cook from the beginning. Each of the **other dishes** is bought at the stove with a click, once and for all your cats: three coins for kibble with fish, four for the chicken, five for the tuna and the mackerel, six for the salmon (`DISHES` in `src/clock.rs`).
 - **Water** is in the fridge, below the food, and never runs out. It is in your hand at once, and so is the **comb**.
 - **Visitor** invites somebody, **go home** calls it to its cushion, and **nap** sends it there to sleep until it has slept enough.
-- **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely. Only a bowl on the bar does not wait for it.
+- **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely, and its catcoins wait until it is up again. Only a bowl on the bar does not wait for it.
 - Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about two stomachs too much for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
 - Behind that is something nobody is told: how fit the life of the last hours has made it (`fit` in `src/body.rs`), from how agile it was and how much it ran and walked. One lazy afternoon does nothing. But fed on kibble alone, with nobody to play with, a cat gets chubby in about a day with Catio open, without a single portion too many, and stays there. Good food or a toy now and then keeps it just right, and brings it back. Calm breeds, lazy characters and old cats get fat sooner, large, bare and lively ones later, and a kitten needs a lot of it to grow. One that had to starve saves what it can, and gets fatter of its next meals. The numbers are in `src/clock.rs` (`FORGETS` to `GROWS`), and `cargo test weeks_with -- --ignored --nocapture` shows what comes of them.
 - The **wardrobe** has 56 things to wear, eighteen for each place and two more for the head: from a beanie, a wizard hat or a worn assassin's hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata or a turtle shell on its body.
@@ -90,7 +90,8 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
   Click a thing to see it on the cat on the card, and buy it with the button below. Colours cost nothing.
   One in each place, and each in one of nine colours or in one you mix yourself. It keeps them on whatever it does, and they are in its photos (`src/dress.rs`).
 - It brings you **catcoins**. After about half an hour it has found three: it comes back with them in its mouth, puts them down near the pointer and waits. Click them, and they are yours. The more it likes you,
-  the quicker it finds them, and it looks for none while it starves, sulks or sleeps deeply. Three piles wait for you at most, and none ever goes away.
+  the quicker it finds them, and it looks for none while it starves or sulks. Three piles wait for you at most, and none ever goes away.
+  In deep sleep it fetches nothing. What there would have been meanwhile adds up, and after you have woken it, it brings all of that at once, in one pile.
   Every hour together, and every time it likes you more than ever before, there are twenty.
   Its birthday is the day it came to you, every year by the calendar and not by its age. What it brings then it does not say.
   Every 20 minutes there is one more thing to win at the stove, worth two: for a game that you finish. The card shows how many you have (`src/purse.rs`).
@@ -142,7 +143,7 @@ One click on a toy puts it away at once, like the comb.
 
 ## Breeds and coats
 
-There are 17 breeds, and each comes in the coats that are usual for it: 89 cats in all (`src/breed.rs`). Breed and coat are chosen
+There are 16 breeds to choose from, and each comes in the coats that are usual for it: 81 cats in all (`src/breed.rs`). One more is hidden. Breed and coat are chosen
 separately, in the settings:
 the first page has the breeds, all in the same grey, and a click on one leads to a second page with its coats. Both show the cat as it
 will be when it is grown up. A coat leads to the cat itself: it stands on a turntable, and you can pull it round to see it from all sides
@@ -151,7 +152,8 @@ kitten, which it is unless you say otherwise, or to have it grown up. After that
 same cat, with its age, its photographs, its affection, your coins and its clothes. While its card is open the cat stays where it is: it
 sits, looks, washes or yawns, but goes nowhere.
 
-The *Bunny Cat* is a cat that looks like a rabbit: long ears, large hind feet, a white scut. It eats and lives like all the others, but it does not meow: it honks, squeaks and sniffs, and clicks its teeth when it is happy (`said` in `src/words.rs`). It moves in its own way, too (`src/hare.rs`).
+The hidden one is the *Bunny Cat*. It is in the list once its code has been entered in the settings, at *Gift code* (`src/gift.rs`), and stays there. Whoever had one before it was hidden keeps it.
+It is a cat that looks like a rabbit: long ears, large hind feet, a white scut. It eats and lives like all the others, but it does not meow: it honks, squeaks and sniffs, and clicks its teeth when it is happy (`said` in `src/words.rs`). It moves in its own way, too (`src/hare.rs`).
 It does not walk, it hops: in small steps, in happy hops, in high ones, and in long bounds when it is in a hurry, and it always comes down where it wants to be.
 When it is glad it leaps up and twists in the air, when something alarms it, it thumps with its hind feet so that the bar shakes, and it pulls its ears down one by one to comb them.
 As with every kitten, the leap and the thumping come only at four months. Its ears lie on its back when it runs, sneaks or sleeps.
@@ -261,7 +263,7 @@ delete both files, and a new kitten comes to you. Another breed or coat is the s
 
 ## Settings
 
-The gear on the card of the cat, or beside the playroom: another cat, its corner, its temper, the language (Vietnamese unless you choose English), and what it may do. Every change shows at once, and the card stays until you close it.
+The gear on the card of the cat, or beside the playroom: another cat, its corner, its temper, the language (Vietnamese unless you choose English), what it may do, and a place for a gift code. Every change shows at once, and the card stays until you close it.
 The first start also makes Catio start with Windows; the switch for that is here.
 
 Start Catio by hand and the card of the cat opens. Started with Windows or by Smooth, only the cat comes.

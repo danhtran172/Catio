@@ -11,6 +11,7 @@ use crate::config::Config;
 use crate::diary::{tall, Diary, Photo};
 use crate::dress::{self, Outfit, DYES, MANY, SLOTS, THINGS};
 use crate::faces::{self, Area, RIM};
+use crate::gift::Slip;
 use crate::glyphs::{self, Glyph};
 use crate::goods::{self, Good};
 use crate::guide::Side;
@@ -457,8 +458,10 @@ fn spots(kind: Kind, care: bool) -> Vec<(Box2, Pick)> {
     }
 }
 /// The same with the button that folds it into the paw. It stands before the last one, so that all the others keep their numbers.
-fn all_spots(kind: Kind, care: bool, folds: bool) -> Vec<(Box2, Pick)> {
+/// The hidden breed is only there if it is open: `bunny`.
+fn all_spots(kind: Kind, care: bool, folds: bool, bunny: bool) -> Vec<(Box2, Pick)> {
     let mut all = spots(kind, care);
+    all.retain(|s| bunny || !matches!(s.1, Pick::Breed(b) if BREEDS[b].secret()));
     if folds {
         all.insert(all.len() - 1, (bx(RIM + size(kind).0 - 74.0, RIM + 9.0, 28.0, 28.0), Pick::Fold));
     }
@@ -552,6 +555,9 @@ struct View {
     room: bool,
     /// You look after it.
     care: bool,
+    /// The hidden breed is open, and the code as far as it is written.
+    bunny: bool,
+    slip: Slip,
     /// There is a button to fold it.
     folds: bool,
     coins: u32,
@@ -611,6 +617,8 @@ fn view(kind: Kind, now: &Now, over: Option<usize>, focus: Option<usize>, dark: 
         buys: None,
         room: now.room,
         care: now.cfg.care,
+        bunny: now.cfg.bunny,
+        slip: Slip::default(),
         folds: false,
         coins: if matches!(kind, Kind::Care | Kind::Stove | Kind::Dress | Kind::Rack(..)) { now.coins } else { 0 },
         picked: None,
@@ -624,8 +632,9 @@ pub struct Card {
     /// What there is to know about the food one looks at.
     aside: Aside,
     kind: Kind,
-    /// You look after the cat, as far as the card has heard.
+    /// You look after the cat, and the hidden breed is open, as far as the card has heard.
     care: bool,
+    bunny: bool,
     /// What it stands beside.
     by: Area,
     /// A click there is not one beside the card: somebody explains it.
@@ -643,6 +652,7 @@ pub struct Card {
     /// The name as far as it is written, and the one that is done.
     typing: Option<String>,
     named: Option<String>,
+    slip: Slip,
     dice: Dice,
     game: Option<Qte>,
     /// The game does not begin by itself: it is the first one, and there is something to read. And it has begun now.
@@ -693,6 +703,7 @@ impl Card {
             aside: Aside::new(studio, class)?,
             kind: Kind::Care,
             care: true,
+            bunny: false,
             by: (0.0, 0.0, 0.0, 0.0),
             spares: None,
             at: (0.0, 0.0),
@@ -707,6 +718,7 @@ impl Card {
             closed: None,
             typing: None,
             named: None,
+            slip: Slip::default(),
             dice: Dice::new(seed),
             game: None,
             patient: false,
@@ -815,7 +827,7 @@ impl Card {
         self.stays && matches!(self.kind, Kind::Settings | Kind::Breeds | Kind::Coats | Kind::Meet(_))
     }
     fn spots(&self) -> Vec<(Box2, Pick)> {
-        all_spots(self.kind, self.care, self.folds())
+        all_spots(self.kind, self.care, self.folds(), self.bunny)
     }
     /// The cats to choose from are in the middle of the screen, and so are the settings on the way to them. All the rest is beside what it belongs to.
     fn stand(&mut self, w: &World) {
@@ -834,6 +846,7 @@ impl Card {
         self.waits = true;
         self.pulls = None;
         self.tries = [None; 3];
+        self.slip = Slip::default();
     }
     /// The other side of the same card. What it tries on it keeps on.
     fn flip(&mut self, kind: Kind, focus: Option<usize>) {
@@ -843,6 +856,7 @@ impl Card {
             self.kind = Kind::Rack(slot, self.dot(self.goal));
         }
         (self.turned, self.waits) = (true, true);
+        self.slip = Slip::default();
     }
     /// It is still on its way to where it scrolls.
     fn glides(&self) -> bool {
@@ -893,8 +907,9 @@ impl Card {
             self.flip(Kind::Dress, self.focus.map(|_| slot));
         }
     }
-    /// No more writing. The name counts if you `keep` it.
+    /// No more writing. The name counts if you `keep` it; a code only if you hand it in.
     fn done(&mut self, keep: bool) {
+        self.slip.typing = false;
         if let Some(n) = self.typing.take().filter(|_| keep) {
             self.named = Some(n.split_whitespace().collect::<Vec<_>>().join(" "));
         }
@@ -986,6 +1001,9 @@ impl Card {
     }
     /// A letter from the keyboard, as Windows sends it.
     pub fn letter(&mut self, c: u16) {
+        if self.slip.typing {
+            return self.slip.letter(c);
+        }
         let Some(n) = &mut self.typing else { return };
         match char::from_u32(c as u32) {
             Some('\u{8}') => _ = n.pop(),
@@ -1059,7 +1077,7 @@ impl Card {
     }
     /// True over something to click.
     pub fn mouse(&mut self, x: i32, y: i32, now: &Now) -> bool {
-        self.care = now.cfg.care;
+        (self.care, self.bunny) = (now.cfg.care, now.cfg.bunny);
         let now = &self.with(now);
         let was = self.over();
         self.mouse = ((x as f32 + self.cut()) / self.k, y as f32 / self.k);
@@ -1080,7 +1098,7 @@ impl Card {
         }
     }
     pub fn press(&mut self, now: &Now) -> Option<Pick> {
-        self.care = now.cfg.care;
+        (self.care, self.bunny) = (now.cfg.care, now.cfg.bunny);
         let now = &self.with(now);
         if self.kind == Kind::Game && self.over().is_none_or(|i| self.spots()[i].1 == Pick::Push) {
             self.tap();
@@ -1176,6 +1194,12 @@ impl Card {
                 self.parts();
                 return None;
             }
+            Pick::Set(Item::Code) => {
+                self.slip.begin();
+                return None;
+            }
+            // Only the right one gets any further.
+            Pick::Set(Item::Redeem) if !self.slip.hand_in() => return None,
             Pick::Slide => return None,
             Pick::Wear(slot, Some(i)) if !now.things[i] => {
                 // Only here, to see how it looks.
@@ -1212,13 +1236,17 @@ impl Card {
         }
     }
     pub fn key(&mut self, key: VIRTUAL_KEY, now: &Now) -> Option<Pick> {
-        self.care = now.cfg.care;
+        (self.care, self.bunny) = (now.cfg.care, now.cfg.bunny);
         let now = &self.with(now);
         if self.typing.is_some() {
             if key == VK_RETURN || key == VK_ESCAPE {
                 self.done(key == VK_RETURN);
             }
             return None;
+        }
+        if self.slip.typing {
+            self.slip.typing = key != VK_ESCAPE;
+            return (key == VK_RETURN && self.slip.hand_in()).then_some(Pick::Set(Item::Redeem));
         }
         if key == VK_ESCAPE {
             if self.folds() && matches!(self.kind, Kind::Breeds | Kind::Settings) {
@@ -1351,7 +1379,7 @@ impl Card {
         }
         let mine = now.who;
         let now = &self.with(now);
-        self.care = now.cfg.care;
+        (self.care, self.bunny) = (now.cfg.care, now.cfg.bunny);
         self.pulling(now);
         if matches!(self.kind, Kind::Meet(_)) && self.turns {
             self.spin = (self.spin + dt * TAU / 9.0).rem_euclid(TAU);
@@ -1379,6 +1407,7 @@ impl Card {
         (v.picked, v.tone, v.buys) = (self.picked(now), self.tone(now), self.buys());
         v.mine = mine;
         v.folds = self.folds();
+        v.slip = self.slip.clone();
         if matches!(self.kind, Kind::Meet(_)) {
             (v.spin, v.kid) = (self.spin, self.kid);
         }
@@ -1490,6 +1519,7 @@ impl Card {
         let mut worn = dress::BARE;
         [0, 4, 7].iter().for_each(|i| worn.wear(dress::slot(*i), Some(*i)));
         let (cfg, clad) = (Config::default(), Config { wear: worn, ..Config::default() });
+        let open = Config { bunny: true, ..cfg.clone() };
         // Dressed, but nobody looks after it.
         let plain = Config { care: false, ..clad.clone() };
         let old = (0..9).map(|y| (if y == 0 { 1 } else { y * 12 }, 1.6, [Act::Wave, Act::Sleep, Act::Stretch, Act::Beg][y as usize % 4]));
@@ -1517,7 +1547,7 @@ impl Card {
                 nature: Nature { lazy: 0.6, playful: -0.1, fond: 0.4, nosy: 0.2 },
                 diary: if name.contains("kitten") { &kitten } else if new { &young } else { &diary },
                 wants: if name.ends_with("asks") { [true; 2] } else { [kind == Kind::Care && !dark, dark] },
-                cfg: if name.contains("plain") { &plain } else if name.contains("dress") && !new || kind == Kind::Info && !new { &clad } else { &cfg },
+                cfg: if name.contains("opened") { &open } else if name.contains("plain") { &plain } else if name.contains("dress") && !new || kind == Kind::Info && !new { &clad } else { &cfg },
                 asleep: dark,
                 drowsy: false,
                 sleepy: 0.82,
@@ -1543,7 +1573,13 @@ impl Card {
             let kid = name.trim_end_matches("-dark") == "meet-new-kitten";
             // Another dress for the one that is there.
             let who = if kind == Kind::Meet(false) { (5, 1) } else { now.who };
-            let v = View { kid, who, spin: if new { 0.9 } else if name.contains("side") { TAU * 0.75 } else if name.contains("back") { TAU * 0.4 } else { 0.0 }, typing: name.ends_with("names"), picked, tone, buys, ..view(kind, &now, over, focus, dark) };
+            let slip = match name.trim_end_matches("-dark") {
+                "settings-code" => Slip { text: "ABCD1234".into(), typing: true, came: None },
+                "settings-wrong" => Slip { typing: true, came: Some(false), ..Slip::default() },
+                "settings-opened" => Slip { came: Some(true), ..Slip::default() },
+                _ => Slip::default(),
+            };
+            let v = View { slip, kid, who, spin: if new { 0.9 } else if name.contains("side") { TAU * 0.75 } else if name.contains("back") { TAU * 0.4 } else { 0.0 }, typing: name.ends_with("names"), picked, tone, buys, ..view(kind, &now, over, focus, dark) };
             let play = game.map(|(q, ready, over)| Play { q, ready, over, t: 0.7, down: q.held() });
             let note = over.or(focus).and_then(|i| about(spots(kind, now.cfg.care)[i].1, &now));
             let more = if note.is_some() { aside::GAP + aside::WIDE } else { 0.0 };
@@ -1608,6 +1644,11 @@ impl Card {
         }
         shot("settings-who", Kind::Settings, &few, Some(0), None, false, true, None)?;
         shot("settings-dark", Kind::Settings, &few, None, Some(5), true, false, None)?;
+        for name in ["settings-code", "settings-wrong", "settings-opened"] {
+            shot(name, Kind::Settings, &few, None, None, false, true, None)?;
+            shot(&format!("{name}-dark"), Kind::Settings, &few, None, None, true, false, None)?;
+        }
+        shot("breeds-opened", Kind::Breeds, &few, None, None, false, true, None)?;
         for (kind, name) in [(Kind::Breeds, "breeds"), (Kind::Coats, "coats")] {
             shot(name, kind, &few, Some(3), None, false, true, None)?;
             shot(&format!("{name}-dark"), kind, &few, None, Some(1), true, false, None)?;
@@ -1696,7 +1737,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         wardrobe(pen, c, v);
     }
     if matches!(v.kind, Kind::Meet(_)) {
-        meet(pen, c, v, looked.map(|i| all_spots(v.kind, v.care, v.folds)[i].1));
+        meet(pen, c, v, looked.map(|i| all_spots(v.kind, v.care, v.folds, v.bunny)[i].1));
     }
     if let Kind::Album(at, of) = v.kind {
         let bright = if v.dark { YARN } else { 0xc07a10 };
@@ -1717,8 +1758,8 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         }
     }
     if let Some(p) = &v.prefs {
-        let at = looked.map(|i| all_spots(v.kind, v.care, v.folds)[i].1).and_then(|p| if let Pick::Set(i) = p { Some(i) } else { None });
-        p.paint(pen, c, RIM + 12.0, RIM + HEAD + WHO, WIDE - 24.0, at, v.vi);
+        let at = looked.map(|i| all_spots(v.kind, v.care, v.folds, v.bunny)[i].1).and_then(|p| if let Pick::Set(i) = p { Some(i) } else { None });
+        p.paint(pen, c, RIM + 12.0, RIM + HEAD + WHO, WIDE - 24.0, at, &v.slip, v.vi);
     }
     if let Some(p) = play {
         arcade::paint(pen, c, p.q, field(), p.ready, p.over, p.t, Fan { who: v.who, shape: v.shape, mop: v.mop, young: v.young, wear: v.wear }, v.dark, v.vi);
@@ -1746,7 +1787,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         let line = if v.vi { format!("Đủ {WEANED} tháng tuổi, mèo ăn được mọi món") } else { format!("From {WEANED} months on it eats everything") };
         pen.text(&line, bx(RIM + 12.0, RIM + high - LATER - 9.0, wide - 24.0, LATER), FONT, 11.0, 400, Align::Center, ink(c.dim));
     }
-    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds).into_iter().enumerate() {
+    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds, v.bunny).into_iter().enumerate() {
         let on = looked == Some(i);
         let x = r.x + r.w / 2.0;
         match pick {
@@ -2002,7 +2043,7 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
         }
         pen.text("\u{E76C}", bx(r.x, half(0).y + 26.0, r.w, 20.0), ICONS, 12.0, 400, Align::Center, ink(c.dim));
     }
-    for (b, p) in all_spots(v.kind, v.care, v.folds) {
+    for (b, p) in all_spots(v.kind, v.care, v.folds, v.bunny) {
         let on = at == Some(p);
         match p {
             Pick::Raise(kid) => {
@@ -2036,7 +2077,7 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
 /// The cat, what it is called, and what else there is to know and to see.
 fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
     let t = |en: &'static str, vi: &'static str| if v.vi { vi } else { en };
-    let all = all_spots(v.kind, v.care, v.folds);
+    let all = all_spots(v.kind, v.care, v.folds, v.bunny);
     let title = title(v.kind);
     let at = looked.map(|i| all[i].1);
     if let Some(f) = &v.facts {
@@ -2176,7 +2217,7 @@ fn wardrobe(pen: &Pen, c: &Colours, v: &View) {
     let chosen = if v.dark { 0x6a5426 } else { 0xf3dcae };
     let dyes = if v.picked.is_some() { 1.0 } else { 0.28 };
     let dye = v.picked.map(|i| v.wear.dye(i));
-    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds).into_iter().enumerate() {
+    for (i, (r, pick)) in all_spots(v.kind, v.care, v.folds, v.bunny).into_iter().enumerate() {
         let on = looked == Some(i);
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         match pick {
@@ -2569,7 +2610,7 @@ mod tests {
         let now = now("", &p, &g);
         let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
         (c.open, c.kind) = (true, Kind::Settings);
-        let at = |c: &Card, p: Pick| spots(c.kind, true).iter().position(|s| s.1 == p).unwrap();
+        let at = |c: &Card, p: Pick| c.spots().iter().position(|s| s.1 == p).unwrap();
         let pick = |c: &mut Card, p: Pick, now: &Now| {
             let now = c.with(now);
             c.pick(at(c, p), &now)
@@ -2621,6 +2662,42 @@ mod tests {
                 assert!(c.can(spots(c.kind, true)[c.focus.unwrap()].1, &c.with(&now)), "{b}");
             }
         }
+    }
+    /// The hidden breed is in nobody's list before they have written its code into the settings.
+    #[test]
+    fn a_code_opens_the_hidden_breed() {
+        let (p, g) = (Pantry::default(), Goes::default());
+        let mut now = now("", &p, &g);
+        let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
+        let breeds = |c: &Card| c.spots().iter().filter(|s| matches!(s.1, Pick::Breed(_))).count();
+        let at = |c: &Card, p: Pick| c.spots().iter().position(|s| s.1 == p).unwrap();
+        let write = |c: &mut Card, s: &str| s.encode_utf16().for_each(|l| c.letter(l));
+        (c.open, c.kind) = (true, Kind::Breeds);
+        assert_eq!(breeds(&c), BREEDS.len() - 1);
+        c.kind = Kind::Settings;
+        let (code, redeem) = (at(&c, Pick::Set(Item::Code)), at(&c, Pick::Set(Item::Redeem)));
+        // Nobody writes anything yet. The button alone leads to the place for it.
+        write(&mut c, "abc");
+        assert!(c.slip == Slip::default() && c.pick(redeem, &now).is_none() && c.slip.typing);
+        write(&mut c, "abc");
+        assert!(c.pick(redeem, &now).is_none() && c.slip.came == Some(false));
+        // Escape only ends the writing, and what is written stays.
+        write(&mut c, "open");
+        assert_eq!((c.key(VK_ESCAPE, &now), c.slip.typing, c.kind), (None, false, Kind::Settings));
+        assert!(c.pick(code, &now).is_none());
+        write(&mut c, "2027");
+        assert_eq!((c.key(VK_SPACE, &now), c.key(VK_RETURN, &now)), (None, Some(Pick::Set(Item::Redeem))));
+        // With the button as well.
+        c.pick(code, &now);
+        write(&mut c, crate::gift::TRIAL);
+        assert_eq!((c.pick(redeem, &now), c.slip.came), (Some(Pick::Set(Item::Redeem)), Some(true)));
+        assert_eq!(Prefs::of(now.cfg).to(Item::Redeem), crate::room::Do::Bunny);
+        now.cfg = Box::leak(Box::new(Config { bunny: true, ..Config::default() }));
+        c.mouse(-9, -9, &now);
+        c.pick(at(&c, Pick::Breeds), &now);
+        assert!(c.slip == Slip::default() && breeds(&c) == BREEDS.len());
+        c.pick(at(&c, Pick::Breed(BREEDS.len() - 1)), &now);
+        assert!(c.kind == Kind::Coats && c.choice.0 == BREEDS.len() - 1);
     }
     /// Until somebody has chosen there is a button to fold it, on every side, in the place of none of the others. Escape does that, too, and never ends the program.
     #[test]

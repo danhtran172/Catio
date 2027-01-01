@@ -222,7 +222,7 @@ fn bytes(r: &Release) -> Result<Vec<u8>, Why> {
     if b.len() as u64 == r.size && sha256(&b) == r.sum { Ok(b) } else { Err(Why::Fetch) }
 }
 /// Nothing if Windows cannot tell, and that is the sum of no file.
-fn sha256(b: &[u8]) -> String {
+pub fn sha256(b: &[u8]) -> String {
     let mut sum = [0u8; 32];
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut sum) }.is_ok();
     if ok { sum.iter().map(|b| format!("{b:02x}")).collect() } else { String::new() }
