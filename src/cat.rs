@@ -41,18 +41,21 @@ pub struct Look<'a> {
     /// The same picture will be asked for again.
     pub keep: bool,
 }
-/// The breed, as food makes it: the same cat, but wider or narrower.
-fn fed(b: &Fur, shape: f32) -> Fur {
+/// The legs of a munchkin.
+const STUBBY: f32 = 0.12;
+/// The breed, as food makes it: the same cat, but wider or narrower. And with other legs, if you want it to: see `Figure::legs`.
+fn fed(b: &Fur, shape: f32, lanky: f32) -> Fur {
     let by = |of: [f32; 5]| {
         let at = shape.clamp(0.0, 4.0);
         let i = (at as usize).min(3);
         of[i] + (of[i + 1] - of[i]) * (at - i as f32)
     };
+    let legs = b.legs * by([1.06, 1.03, 1.0, 0.86, 0.68]);
     Fur {
         // The head hardly changes: beside it one sees what the body does.
         body: b.body * by([0.66, 0.82, 1.0, 1.16, 1.30]),
         cheeks: b.cheeks * by([0.95, 0.98, 1.0, 1.02, 1.04]),
-        legs: b.legs * by([1.06, 1.03, 1.0, 0.86, 0.68]),
+        legs: if lanky < 0.0 { legs + (legs.min(STUBBY) - legs) * -lanky } else { legs + lanky },
         tail: b.tail * by([0.72, 0.85, 1.0, 1.10, 1.20]),
         ..*b
     }
@@ -169,7 +172,7 @@ fn face_spots(head: V, skull: &Frame, size: [f32; 3], low: f32) -> [V; 3] {
 }
 
 fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
-    let (p, b) = (&l.pose.fitted(), &fed(l.breed, l.shape));
+    let (p, b) = (&l.pose.fitted(), &fed(l.breed, l.shape, l.pose.lanky));
     // The middle that it turns round when it leans, and how slight its limbs are.
     let (small, slight) = (p.small(), 1.0 - 0.20 * p.young);
     let mid_y = 30.0 * small;
@@ -207,16 +210,22 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
 
     // Shorter legs lower everything that stands on them.
     let standing = ((-p.hip_y - p.hip_r) / 13.0).clamp(0.0, 1.0);
-    let hip_y = p.hip_y + (1.0 - b.legs) * 11.0 * standing;
+    // Those of another figure only count while they are below it.
+    let below = if p.lanky != 0.0 { oc.max(0.0) } else { 1.0 };
+    let hip_y = p.hip_y + (1.0 - b.legs) * 11.0 * standing * below;
     let upright = ((-p.chest_y - p.chest_r) / 15.0).clamp(0.0, 1.0);
-    let drop = (1.0 - b.legs) * 12.0 * upright;
+    let drop = (1.0 - b.legs) * 12.0 * upright * below;
     let chest_y = p.chest_y + drop;
     let head_y = p.head_y + drop;
     let wool = if b.fluff > 1.0 { 1.5 } else { 0.0 };
     // Standing fur makes all of it larger, the tail most of all.
     let wool = wool + p.puff * (1.1 + b.fluff * 0.5);
     let (hr, cr) = (p.hip_r * b.body * (1.0 + 0.10 * fat - 0.10 * thin) + wool, p.chest_r * b.body * (1.0 - 0.10 * fat - 0.04 * thin) + wool);
-    let head_y = head_y + 2.4 * fat * upright;
+    // On legs that short the belly of a stout one is on the floor already, and no lower.
+    let least = |was: f32, r: f32, now: f32| if p.lanky < 0.0 { now.min((0.5 - r).max(was)) } else { now };
+    let hip_y = least(p.hip_y, hr, hip_y);
+    let (high, chest_y) = (chest_y, least(p.chest_y, cr, chest_y));
+    let head_y = head_y + chest_y - high + 2.4 * fat * upright;
     // Under a humped back the belly is drawn in.
     let slim = 1.0 - 0.22 * (p.arch / 16.0).clamp(0.0, 1.0);
     let head = place(p.head_x, head_y, p.head_z * b.body * (l.face * 2.0).clamp(-1.0, 1.0));
@@ -423,7 +432,7 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
             let mut foot = (x + fat * sits * out, y - r + 0.3, wide * girth + fat * sits * side);
             if y < -8.0 {
                 // Lifted paws of short legs stay close to the body.
-                let short = 0.55 + b.legs * 0.45;
+                let short = (0.55 + b.legs * 0.45).min(1.08);
                 foot = (from.0 + (foot.0 - from.0) * short, from.1 + (foot.1 - from.1) * short, foot.2);
             }
             // Only a lifted paw reaches out to the side.
@@ -501,6 +510,8 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
     };
     let mut at = (p.hip_x - hr * 0.66, (hip_y - hr * 0.3 + p.tail_at - 3.5).min(-3.5), 0.0);
     let mut last: Option<(V, f32)> = None;
+    // Round a longer back it has further to go.
+    let more = (p.chest_x - p.hip_x).abs() * 0.5 * p.long / (1.0 + p.long);
     if p.tail_l > 4.0 {
         for i in 0..=n {
             let s = i as f32 / n as f32;
@@ -508,7 +519,7 @@ fn build<'a>(l: &'a Look<'a>, scale: f32) -> Body<'a> {
             let brush = step(0.0, 0.22, s) * (1.0 - 0.35 * step(0.8, 1.0, s));
             let r = thick(s) * slight + p.puff * 2.3 * brush * if b.fluff < 0.05 { 0.15 } else { 1.0 };
             let turn = PI * (1.0 - s * 0.95 * b.dock);
-            let ring = ((p.hip_x + p.chest_x) / 2.0 + turn.cos() * (hr + 9.0), -r, turn.sin() * (hr + 3.5) * l.face);
+            let ring = ((p.hip_x + p.chest_x) / 2.0 + turn.cos() * (hr + 9.0 + more), -r, turn.sin() * (hr + 3.5) * l.face);
             let f = p.tail_front;
             let q = (at.0 + (ring.0 - at.0) * f, at.1 + (ring.1 - at.1) * f, at.2 + (ring.2 - at.2) * f);
             let q = place(q.0, q.1, q.2);
@@ -1762,6 +1773,7 @@ fn draw_sign(pen: &Pen, s: Sign, x: f32, y: f32, t: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::figure::Figure;
     use crate::breed::{everyone, find, of, Who};
     use crate::dress::BARE;
     use crate::pose::Act;
@@ -1852,6 +1864,33 @@ mod tests {
                 }
             }
         }
+    }
+    /// However long its back and its legs are, it stands, lies and runs on the same floor as others do.
+    #[test]
+    fn every_figure_is_in_one_piece_and_on_the_floor() {
+        let (up, mut bad) = (seen(V(0.0, 1.0, 0.0)), vec![]);
+        for figure in [Figure::Long, Figure::Short, Figure::Tall] {
+            for (n, act) in Act::ALL.iter().copied().enumerate() {
+                for b in ["moggy", ["persian", "sphynx", "munchkin", "rabbit"][n % 4]] {
+                    let l = look(find(b, ""), act, 0.6);
+                    let low = |l: &Look| build(l, 1.0).bones.iter().filter(|b| b.part <= FOOT && !b.is_egg()).map(|b| (b.a.dot(up) - b.ra).min(b.a.dot(up) + b.along.dot(up) - b.rb)).fold(f32::MAX, f32::min);
+                    let other = Look { pose: l.pose.built(figure), shape: figure.fat().unwrap(), ..l };
+                    let (was, is) = (low(&l), low(&other));
+                    if !(l.behind || is > was.min(0.0) - 4.0) {
+                        bad.push(format!("{figure:?} {b} {act:?}: {was:.1} {is:.1}"));
+                    }
+                    if !matches!(act, Act::Cough | Act::Load | Act::Drool) {
+                        let (all, off) = floats(&picture_by(&other, 1.0, (150.0, 260.0), |s, b| render(s, b)));
+                        assert!(off <= 3, "{figure:?} {b} {act:?}: {off} of {all} dots float");
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+    #[test]
+    fn every_figure_keeps_its_face() {
+        [Figure::Long, Figure::Short, Figure::Tall].into_iter().for_each(|f| face_is_free(f.fat().unwrap(), f, 20));
     }
     /// A scarf lies on the floor and does not hang through it.
     #[test]
@@ -1958,11 +1997,11 @@ mod tests {
     /// Whatever it does, its body does not swallow its face, not even on the stoutest of them.
     #[test]
     fn its_face_stays_out_of_its_body() {
-        face_is_free(2.0, 1);
+        face_is_free(2.0, Figure::Free, 1);
     }
     #[test]
     fn a_thin_one_and_a_fat_one_keep_their_face_too() {
-        [0.0, 1.0, 3.0, 4.0].into_iter().for_each(|shape| face_is_free(shape, 5));
+        [0.0, 1.0, 3.0, 4.0].into_iter().for_each(|shape| face_is_free(shape, Figure::Free, 5));
     }
     /// Neither cheeks nor belly close its eyes: they stand out as far as on one that is just right.
     #[test]
@@ -2021,12 +2060,13 @@ mod tests {
         }
         assert!(bad.is_empty(), "{bad:#?}");
     }
-    fn face_is_free(shape: f32, every: usize) {
+    fn face_is_free(shape: f32, figure: Figure, every: usize) {
         let mut bad = vec![];
         for b in everyone().filter(|b| b.1 == 0) {
             for act in Act::ALL.iter().copied() {
                 for (i, face) in (0..60).step_by(every).flat_map(|i| [(i, 1.0), (i, -1.0)]) {
-                    let l = Look { face, shape, ..look(b, act, i as f32 * 0.1) };
+                    let mut l = Look { face, shape, ..look(b, act, i as f32 * 0.1) };
+                    l.pose = l.pose.built(figure);
                     let body = build(&l, 1.0);
                     let spot = |x: f32, y: f32, z: f32| (body.head + body.skull.at(x, y, z), body.skull.at(x, 0.0, z).unit());
                     let eye = |s: f32| {
@@ -2038,7 +2078,7 @@ mod tests {
                     for (p, _) in [eye(-1.0), eye(1.0), spot(body.size[0] + 1.8, -3.9, 0.0)].into_iter().filter(|s| s.1 .2 > 0.25) {
                         let out = body.bones.iter().filter(|b| matches!(b.part, TRUNK | NECK)).map(|b| b.far(p)).fold(f32::MAX, f32::min);
                         if out <= 0.0 {
-                            bad.push(format!("{} {act:?} {:.1} {shape}: {out:.2}", of(b).id, l.t));
+                            bad.push(format!("{} {act:?} {:.1} {shape} {figure:?}: {out:.2}", of(b).id, l.t));
                         }
                     }
                 }

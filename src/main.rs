@@ -18,6 +18,7 @@ mod diary;
 mod diorama;
 mod dress;
 mod faces;
+mod figure;
 mod gift;
 mod glyphs;
 mod goods;
@@ -56,6 +57,7 @@ mod toybox;
 mod toys;
 mod trick;
 mod tune;
+mod twin;
 mod update;
 mod ware;
 mod whims;
@@ -151,6 +153,7 @@ fn main() {
         "--draw" if args.get(2).is_some_and(|a| a == "signs") => sheet::signs(&args[1]),
         "--draw" if args.get(2).is_some_and(|a| a == "breeds") => sheet::models(&args[1]),
         "--draw" if args.get(2).is_some_and(|a| a == "hare") => sheet::hare(&args[1]),
+        "--draw" if args.get(2).is_some_and(|a| a == "figures") => sheet::figures(&args[1]),
         "--draw" if args.get(2).is_some_and(|a| a == "fed") => sheet::fed(&args[1]),
         "--draw" if args.get(2).is_some_and(|a| a == "young") => sheet::young(&args[1]),
         "--draw" if args.get(2).is_some_and(|a| a == "worn") => sheet::worn(&args[1]),

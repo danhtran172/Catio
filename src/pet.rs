@@ -6,8 +6,8 @@ use crate::cat::{self, Look};
 use crate::clock::{DROWSY, FASTER, HUNGRY, RIPE, THIRSTY};
 use crate::diary::{age, exactly, kilos, youth, Photo};
 use crate::dress::Outfit;
+use crate::figure::Figure;
 use crate::glyphs::{self, Glyph};
-use crate::mind::Nature;
 use crate::paw;
 use crate::pen::{bx, hull, ink, Align, Box2, Ink, Pen, P};
 use crate::pose::Act;
@@ -15,9 +15,11 @@ use crate::room::{Colours, FONT, YARN};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Facts {
-    /// What it is and what it is like, in one line.
+    /// What it is, in one line.
     about: String,
     trend: i32,
+    /// Its figure is the one you want.
+    set: bool,
     /// So old that nobody counts any more.
     ripe: bool,
     /// Minutes until it is grown up, if it is not.
@@ -96,20 +98,6 @@ fn number(v: f32, vi: bool) -> String {
         s.into()
     }
 }
-/// The two things that one notices most about it.
-fn nature(n: Nature, vi: bool) -> String {
-    let words = [
-        (n.lazy, ("lively", "năng động"), ("lazy", "lười")),
-        (n.playful, ("earnest", "điềm đạm"), ("playful", "ham chơi")),
-        (n.fond, ("likes to be alone", "thích ở một mình"), ("likes company", "quấn người")),
-        (n.nosy, ("settled", "thích chỗ quen"), ("curious", "tò mò")),
-    ];
-    let mut all: Vec<_> = words.into_iter().filter(|w| w.0.abs() > 0.15).collect();
-    all.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
-    let said: Vec<&str> = all.iter().take(2).map(|w| if w.0 < 0.0 { w.1 } else { w.2 }).map(|w| if vi { w.1 } else { w.0 }).collect();
-    let said = if said.is_empty() { String::from(if vi { "dễ tính" } else { "easy-going" }) } else { said.join(", ") };
-    large(&said)
-}
 /// What it says in one row, or in two if it is `long`: they part behind the comma that is nearest to the middle.
 fn rows(s: &str, long: bool) -> Vec<&str> {
     let at = s.match_indices(", ").map(|m| m.0 + 1).min_by_key(|i| i.abs_diff(s.len() / 2)).filter(|_| long);
@@ -139,6 +127,17 @@ impl Facts {
         let (b, f, d) = (&BREEDS[now.who.0], of(now.who), now.diary);
         let shape =
             [t("skinny", "dáng ốm nhom"), t("thin", "dáng gầy"), t("just right", "dáng vừa"), t("chubby", "dáng mũm mĩm"), t("a ball", "dáng mập ú")][(now.shape.round().max(0.0) as usize).min(4)];
+        let shape = match now.cfg.figure {
+            Figure::Free => shape,
+            Figure::Thin => t("thin", "dáng ốm"),
+            Figure::Fit => t("just right", "dáng vừa"),
+            Figure::Plump => t("chubby", "dáng mập"),
+            Figure::Round => t("a ball", "dáng tròn vo"),
+            Figure::Long => t("long", "dáng dài"),
+            Figure::Short => t("short", "dáng lùn"),
+            Figure::Tall => t("tall", "dáng cao"),
+        };
+        let set = now.cfg.figure != Figure::Free;
         let days = if vi || now.days == 1 { format!("{} {}", now.days, t("day", "ngày")) } else { format!("{} days", now.days) };
         // Only what it has told you, and what one can see.
         let needs: Vec<&str> = [(now.wants[0], t("food", "đồ ăn")), (now.wants[1], t("water", "nước")), (now.mop > 0.45, t("the comb", "chải lông"))]
@@ -147,10 +146,10 @@ impl Facts {
             .map(|n| n.1)
             .collect();
         let asks = now.cfg.care && !needs.is_empty();
-        let nature = nature(now.nature, vi);
         Facts {
-            about: if vi { format!("{}, {}. {nature}", b.vi, f.vi.to_lowercase()) } else { format!("{}, {}. {nature}", b.en, f.en.to_lowercase()) },
-            trend: if now.cfg.care { d.trend(now.fat) } else { 0 },
+            about: if vi { format!("{}, {}", b.vi, f.vi.to_lowercase()) } else { format!("{}, {}", b.en, f.en.to_lowercase()) },
+            set,
+            trend: if now.cfg.care && !set { d.trend(now.fat) } else { 0 },
             ripe: d.months as u32 >= RIPE,
             grows: d.grows().map(|(kitten, s)| (kitten, (s / 60.0).ceil() as u32)),
             stats: [(format!("{} kg", number(kilos(b.id, now.fat, d.months), vi)), shape), (age(d.months as u32, vi), match d.grows() {
@@ -237,6 +236,7 @@ pub fn hint(x: f32, y: f32, f: &Facts, vi: bool) -> Option<(Box2, String, String
     }
     if stat(0).has(x, y) {
         let line = match f.trend {
+            _ if f.set => t("You chose this figure in the settings, so it stays like that", "Dáng do bạn chọn trong Cài đặt nên không đổi"),
             1.. => t("Putting on weight", "Đang tăng cân"),
             0 => t("Keeps its weight", "Đang giữ cân"),
             _ => t("Losing weight", "Đang giảm cân"),
@@ -345,7 +345,7 @@ fn sits(pen: &Pen, who: Who, p: &Photo, young: f32, spin: f32, x: f32, y: f32, s
     let faces_you = matches!(p.act, Act::Sit | Act::Beg | Act::Wave | Act::Proud | Act::Yawn);
     let look = Look {
         breed: of(who),
-        pose: of(who).pose(p.act, 0.4, 0.4).aged(young),
+        pose: of(who).pose(p.act, 0.4, 0.4).aged(young).built(p.figure),
         t: 0.4,
         face: if faces_you { 0.0 } else { 1.0 },
         spin,
@@ -401,7 +401,7 @@ pub fn album(pen: &Pen, c: &Colours, photos: &[Photo], who: Who, dark: bool, vi:
 
 /// The corner of the card is at 0, 0. The name is written by the card itself. `spin`: how far you have turned the cat round.
 #[allow(clippy::too_many_arguments)]
-pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young, spin): (f32, f32, f32, f32), wear: Outfit, dark: bool, bright: u32) {
+pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young, spin): (f32, f32, f32, f32), figure: Figure, wear: Outfit, dark: bool, bright: u32) {
     let line = |s: &str, r: Box2, size: f32, weight: u16, align: Align, colour: u32| pen.text(s, r, FONT, fit(pen, s, size, weight, r.w - 1.0), weight, align, ink(colour));
 
     line(&f.about, bx(EDGE, EARS + 42.0, WIDE - 2.0 * EDGE, 19.0), 12.5, 400, Align::Left, c.dim);
@@ -424,7 +424,7 @@ pub fn paint(pen: &Pen, c: &Colours, f: &Facts, who: Who, (shape, mop, young, sp
             pen.line(&[(at + 3.8, y + s * 0.25), (at, y + s)], 2.0, ink(bright));
         }
     }
-    sits(pen, who, &Photo { month: 0, shape, mop, act: Act::Sit, wear }, young, spin, DISC.0, DISC.1 + 41.0, 1.15);
+    sits(pen, who, &Photo { month: 0, shape, mop, act: Act::Sit, wear, figure }, young, spin, DISC.0, DISC.1 + 41.0, 1.15);
 
     // What it says comes from above.
     let rows = rows(&f.says, fit(pen, &f.says, 13.0, 600, SAYS.w - 28.0) < 11.0);
@@ -479,9 +479,6 @@ mod tests {
 
     #[test]
     fn it_is_told_in_a_few_words() {
-        let n = Nature { lazy: 0.5, playful: -0.1, fond: -0.7, nosy: 0.2 };
-        assert_eq!(nature(n, true), "Thích ở một mình, lười");
-        assert_eq!(nature(Nature::default(), false), "Easy-going");
         assert_eq!((number(4.3, true), number(2.0, true), number(1.5, false)), ("4,3".into(), "2".into(), "1.5".into()));
         assert_eq!([0.5, 1.0, 30.2].map(|h| since(h, false)), ["30 minutes", "1 hour", "30 hours"]);
     }
@@ -502,7 +499,7 @@ mod tests {
     }
     #[test]
     fn every_photo_is_in_the_album_once() {
-        let of = |n: u32| (12..12 + n).map(|month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: crate::dress::BARE }).collect::<Vec<_>>();
+        let of = |n: u32| (12..12 + n).map(|month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: crate::dress::BARE, figure: Figure::Free }).collect::<Vec<_>>();
         assert_eq!([0, 1, 6, 7, 13].map(pages), [1, 1, 1, 2, 3]);
         for n in [0, 1, 6, 7, 40] {
             let all = of(n);
@@ -517,6 +514,7 @@ mod tests {
         let on = Facts {
             about: String::new(),
             trend: 0,
+            set: false,
             grows: None,
             ripe: false,
             stats: std::array::from_fn(|_| (String::new(), "")),
@@ -536,6 +534,7 @@ mod tests {
         assert_eq!([stat(0), stat(1), BOND].map(|r| hint(r.x + 5.0, r.y + 5.0, &on, true).unwrap().2), ["Đang giữ cân", "Mỗi giờ bên nhau là một tháng tuổi", "Càng thân, mèo càng siêng tìm xu và cho vuốt lâu hơn"]);
         assert_eq!(hint(BOND.x + 90.0, BOND.y + 5.0, &on, false).unwrap().1, ": 47/100");
         assert_eq!(hint(5.0 + stat(0).x, 5.0 + stat(0).y, &Facts { trend: -1, ..on.clone() }, false).unwrap().2, "Losing weight");
+        assert_eq!(hint(5.0 + stat(0).x, 5.0 + stat(0).y, &Facts { set: true, ..on.clone() }, true).unwrap().2, "Dáng do bạn chọn trong Cài đặt nên không đổi");
         // The moon is only there for one that is sleepy, awake or not.
         let m = moon();
         let moon = |sleepy: u32, asleep: bool| hint(m.x + 5.0, m.y + 15.0, &Facts { sleepy, asleep, ..on.clone() }, false).map(|h| (h.1, h.2));

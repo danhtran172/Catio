@@ -162,15 +162,20 @@ Số này đã gồm cọc 20 xu mỗi 2 giờ và 30 xu ban đầu, chưa gồm
 
 **Lưu:** `purse.txt` là của chủ, dùng chung cho mọi con mèo, cùng kiểu `tên = giá trị` như các file kia. Trong đó có số xu, các đồng hồ, số cọc đang nằm, món đã mua, đồ trang trí đang dùng. Đồ đang mặc hiện nằm trong `settings.txt`, và chuyển sang file của từng con khi làm phần Đón mèo. Mua xong hoặc nhặt xong là ghi ngay. Dòng nào hỏng thì bỏ qua, không mất các dòng khác.
 
-File là chữ thường nên ai cũng sửa được, và Cheat Engine sửa được số xu trong bộ nhớ. Từ 01/01/2027 có một phép đối chiếu (`Purse::honest`):
+File là chữ thường nên ai cũng mở ra được, và Cheat Engine với tới được bộ nhớ. Từ 01/01/2027 có một phép đối chiếu (`Purse::honest`):
 
-- **Mức cho phép:** 30 xu ban đầu + quà + 40 xu × số giờ app chạy, giờ đang dở tính tròn một giờ. Quà là 200 xu sinh nhật, xu từ mã quà, và 20 xu cho mỗi mức tình cảm đã nhận tới bản 0.2.7. Người chơi giỏi nhất được khoảng 27 xu mỗi giờ. Tới bản 0.2.7 là 37, và phép này tính cả những giờ cũ, nên mức 40 không được hạ xuống.
+- **Mức cho phép:** 30 xu ban đầu + quà + 35 xu × số giờ app chạy, giờ đang dở tính tròn một giờ. Quà là 200 xu sinh nhật, xu từ mã quà, và 20 xu cho mỗi mức tình cảm đã nhận tới bản 0.2.7. Người chơi giỏi nhất được khoảng 27 xu mỗi giờ. Tới bản 0.2.7 là 37, nên những giờ chơi trước khi có niêm phong vẫn tính 40 (`ONCE`).
 - **Đem so:** xu đang có + xu đang nằm trên thanh hoặc mèo chưa tha về + giá mọi món đã mua (`bought`, ghi theo thứ tự mua và giá lúc mua).
-- **Vượt mức thì:** tính lại mức chỉ với những giờ đã trọn. Khóa từng món từ mới mua nhất trở về trước cho tới khi phần còn lại vừa mức. Xu chỉ còn phần lẻ sau khi trừ giá các món giữ lại, rồi mất thêm một phần năm (`FINE`).
+- **Vượt mức thì:** tính lại mức chỉ với những giờ đã trọn. Khóa từng món từ mới mua nhất trở về trước cho tới khi phần còn lại vừa mức. Xu chỉ còn phần lẻ sau khi trừ giá các món giữ lại, rồi mất thêm 36% (`FINE`).
 - **Báo cho người chơi:** một thẻ hiện trên đầu mèo, "Tài sản phi pháp đã bị thu hồi", ghi xu phi pháp, tiền phạt và số còn lại, không kể tên từng món (`notice.rs`). Nó ở đó tới khi bấm "Đã hiểu", tắt app rồi mở lại vẫn còn (`notice` trong `purse.txt`). Trong cửa hàng, món bị thu hồi có nhãn "Đã thu hồi" tới khi mua lại (`seized`).
 - **Khóa** là trở lại thành món chưa mua: cởi khỏi mèo, gỡ khỏi phòng, mua lại được bằng xu thật. Món có trong file mà không có trong danh sách mua thì tính là mới nhất.
 - **Ví từ bản cũ** không có thứ tự mua, nên khóa từ đồ trang trí, rồi trang phục, rồi món ăn. Số giờ lấy theo con mèo và nhân 4/3, vì trước đây lúc có app toàn màn hình chỉ đếm được ba phần tư.
-- **Vẫn qua được:** sửa luôn số giờ (`played`), hoặc tua nhanh đồng hồ.
+- **Bộ nhớ:** số xu, số giờ, quà, xu chưa nhặt và các món đã có có một bản đối chiếu đã trộn, đổi sau mỗi lần ghi (`twin.rs`). Chương trình khác ghi đè lên thì số cũ trở lại và mất 36%.
+- **File:** dưới `purse.txt` có một dòng niêm phong (`seal`) tính từ nội dung, mã máy của Windows và thư mục, nên sửa tay hay chép từ máy khác sang đều không khớp. Khi không khớp thì so với bản ghi cuối, nằm ở `HKCU\Software\Catio`: số giờ chỉ được hơn bấy nhiêu thời gian đã trôi qua, quà không được hơn. Chưa có bản ghi cuối thì lấy tuổi mèo làm mức trên và quà từ mã tối đa 1.000 xu, nhờ vậy ví của bản cũ vẫn mở được.
+- **Mặc sẵn:** món ghi trong `settings.txt` hay `room.txt` mà chưa mua thì bị cởi ra, gỡ đi. Chỉ ví của bản cũ mới được tính là đã có.
+- **Sinh nhật:** mỗi lần 200 xu cần ít nhất 10 giờ chơi (`YEARLY`), chỉnh lịch không đủ.
+- **Tua nhanh:** giờ trong app không chạy nhanh hơn đồng hồ của Windows.
+- **Vẫn qua được:** sửa file exe hoặc tự build, vì mã nguồn công khai; chỉnh đồng hồ Windows; xóa bản ghi cuối trong registry rồi sửa cả tuổi mèo, khi đó số giờ tối đa là từ ngày Catio ra đời. Chỉ máy chủ giữ xu mới chặn hết được.
 
 Đổi giá món hay thêm nguồn xu thì xem lại `HOURLY`.
 

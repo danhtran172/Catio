@@ -21,9 +21,9 @@ struct Who {
     /// Minutes between two bowls that nobody has asked for.
     spoils: Option<u32>,
 }
-const CLUMSY: Who = Who { name: "clumsy", looks: 120, games: 3, plays: 60, skill: [0.50, 0.51, 0.50, 0.50, 0.45, 0.39], only: None, spoils: None };
-const FAIR: Who = Who { name: "fair", looks: 60, games: 4, plays: 30, skill: [0.62, 0.53, 0.54, 0.52, 0.50, 0.51], only: None, spoils: None };
-const KEEN: Who = Who { name: "keen", looks: 15, games: 9, plays: 15, skill: [0.99, 1.0, 0.99, 0.96, 0.95, 0.93], only: None, spoils: None };
+const CLUMSY: Who = Who { name: "clumsy", looks: 120, games: 3, plays: 60, skill: [0.47, 0.54, 0.48, 0.46, 0.41, 0.32], only: None, spoils: None };
+const FAIR: Who = Who { name: "fair", looks: 60, games: 4, plays: 30, skill: [0.47, 0.51, 0.50, 0.50, 0.50, 0.48], only: None, spoils: None };
+const KEEN: Who = Who { name: "keen", looks: 15, games: 9, plays: 15, skill: [0.71, 0.72, 0.68, 0.63, 0.72, 0.60], only: None, spoils: None };
 
 #[derive(Default, Debug)]
 struct Sum {
@@ -49,7 +49,7 @@ struct Sum {
 fn days(who: &Who, seed: u64, hours: u32, months: f64) -> Sum {
     const STEP: f32 = 1.0 / 20.0;
     let w = sample();
-    let h = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: true, kind: 1, guests: true, hides: false };
+    let h = Habits { s: 0.5, home_right: true, hunts: true, kind: 1, guests: true, hides: false };
     let mut c = Cat::new(&w, &h, seed * 0x9e37_79b9_7f4a);
     let mut dice = Dice::new(seed * 0x77aa_1234_9911);
     (0..9).for_each(|_| _ = dice.roll());
@@ -183,7 +183,7 @@ struct Day {
 /// Two whole days and nights with somebody who is always there and gives it what it asks for.
 fn day(nature: crate::mind::Nature, months: f64, seed: u64) -> Day {
     let w = sample();
-    let h = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: true, kind: 1, guests: true, hides: false };
+    let h = Habits { s: 0.5, home_right: true, hunts: true, kind: 1, guests: true, hides: false };
     let mut c = Cat::new(&w, &h, seed * 0x9e37_79b9_7f4a);
     c.mind.nature = nature;
     let (mut asleep, mut drowsy, mut eats, mut drinks) = (0, 0, vec![], vec![]);
@@ -217,7 +217,7 @@ fn day(nature: crate::mind::Nature, months: f64, seed: u64) -> Day {
 /// How long it takes, in minutes, until nothing is left in its stomach, and until it is as thirsty as can be, if it was full and nobody gives it anything.
 fn lasts(months: f64, seed: u64) -> (f32, f32) {
     let w = sample();
-    let h = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: true, kind: 1, guests: true, hides: false };
+    let h = Habits { s: 0.5, home_right: true, hunts: true, kind: 1, guests: true, hides: false };
     let mut c = Cat::new(&w, &h, seed * 0x9e37_79b9_7f4a);
     (c.needs.full, c.needs.wet) = (1.0, 1.0);
     let (mut food, mut water) = (0.0, 0.0);

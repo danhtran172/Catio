@@ -1,7 +1,7 @@
 //! The settings, on a card of their own: a few choices, and below them what is on or off.
 use crate::config::{Config, Lang};
 use crate::gift::{Came, Slip};
-use crate::life::Mood;
+use crate::figure::Figure;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen};
 use crate::room::{Colours, Do, DARK, FONT, ICONS, YARN};
 use crate::sys;
@@ -10,8 +10,9 @@ use crate::update::{self, State, Version, Why};
 /// What a click there does. A switch goes to the other side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
+    /// To its figures, which are a card of their own.
+    Figure,
     Right(bool),
-    Mood(Mood),
     Lang(Lang),
     Nest,
     Autostart,
@@ -29,7 +30,7 @@ pub enum Item {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prefs {
     right: bool,
-    mood: Mood,
+    figure: Figure,
     nest: bool,
     autostart: bool,
     care: bool,
@@ -41,8 +42,10 @@ const LINE: f32 = 32.0;
 /// How many rows of choices there are.
 const CHOICES: f32 = 3.0;
 const GAP: f32 = 8.0;
+/// How high all the choices are.
+const TOP: f32 = CHOICES * ROW;
 /// Where the choices begin.
-const LEFT: f32 = 92.0;
+const LEFT: f32 = 78.0;
 /// What it means not to look after the cat stands below that switch, for everybody to read before they touch it.
 const MEANS: [(&str, &str); 4] = [
     ("When off, your cat only lives here and plays:", "Khi tắt, mèo chỉ ở đây chơi với bạn:"),
@@ -58,8 +61,8 @@ const WRONG: [u32; 2] = [0xb0402a, 0xe9785c];
 const SWITCHES: [Item; 2] = [Item::Nest, Item::Autostart];
 fn choices() -> [Vec<Item>; 3] {
     [
+        vec![Item::Figure],
         [false, true].map(Item::Right).to_vec(),
-        [Mood::Calm, Mood::Normal, Mood::Lively].map(Item::Mood).to_vec(),
         [Lang::Vi, Lang::En].map(Item::Lang).to_vec(),
     ]
 }
@@ -69,11 +72,11 @@ pub fn high() -> f32 {
 }
 /// How far down the switch for the care is, below all the others, the way back to the guide, the version and the code.
 fn care() -> f32 {
-    CHOICES * ROW + 2.0 * GAP + (SWITCHES.len() + 3) as f32 * LINE
+    TOP + 2.0 * GAP + (SWITCHES.len() + 3) as f32 * LINE
 }
 /// The place for a code and its button, in the last line before that.
 fn code(x: f32, y: f32, wide: f32) -> [(Box2, Item); 2] {
-    let y = y + CHOICES * ROW + GAP + (SWITCHES.len() + 2) as f32 * LINE + 3.0;
+    let y = y + TOP + GAP + (SWITCHES.len() + 2) as f32 * LINE + 3.0;
     let button = bx(x + wide - 80.0, y, 72.0, 26.0);
     [(bx(x + LEFT, y, button.x - 6.0 - x - LEFT, 26.0), Item::Code), (button, Item::Redeem)]
 }
@@ -91,7 +94,7 @@ pub fn spots(x: f32, y: f32, wide: f32) -> Vec<(Box2, Item)> {
     }
     to.push((bx(x, y + care(), wide, LINE), Item::Care));
     let code = code(x, y, wide);
-    let y = y + CHOICES * ROW + GAP;
+    let y = y + TOP + GAP;
     to.extend(SWITCHES.iter().chain([&Item::Guide, &Item::Update]).enumerate().map(|(i, what)| (bx(x, y + i as f32 * LINE, wide, LINE), *what)));
     to.extend(code);
     to
@@ -99,13 +102,14 @@ pub fn spots(x: f32, y: f32, wide: f32) -> Vec<(Box2, Item)> {
 
 impl Prefs {
     pub fn of(c: &Config) -> Prefs {
-        Prefs { right: c.right, mood: c.mood, nest: c.nest, autostart: sys::autostart(), care: c.care, news: update::state() }
+        Prefs { right: c.right, figure: c.figure, nest: c.nest, autostart: sys::autostart(), care: c.care, news: update::state() }
     }
     /// What has to change for this click.
     pub fn to(&self, i: Item) -> Do {
         match i {
             Item::Right(r) => Do::Right(r),
-            Item::Mood(m) => Do::Mood(m),
+            // The card shows them itself, and a click there says which one.
+            Item::Figure => Do::Figure(self.figure),
             Item::Lang(l) => Do::Lang(l),
             Item::Nest => Do::Nest(!self.nest),
             Item::Autostart => Do::Autostart(!self.autostart),
@@ -118,11 +122,10 @@ impl Prefs {
     fn on(&self, i: Item, vi: bool) -> bool {
         match i {
             Item::Right(r) => self.right == r,
-            Item::Mood(m) => self.mood == m,
             Item::Lang(l) => vi == (l == Lang::Vi),
             Item::Nest => self.nest,
             Item::Autostart => self.autostart,
-            Item::Guide | Item::Update | Item::Code | Item::Redeem => false,
+            Item::Figure | Item::Guide | Item::Update | Item::Code | Item::Redeem => false,
             Item::Care => self.care,
         }
     }
@@ -130,11 +133,12 @@ impl Prefs {
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, pen: &Pen, c: &Colours, x: f32, y: f32, wide: f32, over: Option<Item>, slip: &Slip, vi: bool) {
         let t = |en: &'static str, viet: &'static str| if vi { viet } else { en };
-        for (i, name) in [t("Corner", "Góc ngồi"), t("Temper", "Tính nết"), t("Language", "Ngôn ngữ")].into_iter().enumerate() {
-            pen.text(name, bx(x + 8.0, y + i as f32 * ROW, LEFT - 8.0, ROW), FONT, 13.0, 400, Align::Left, ink(c.text));
-            pen.round_box(bar(i, x, y, wide), 15.0, ink(c.track));
+        for (i, name) in [t("Figure", "Dáng mèo"), t("Corner", "Góc ngồi"), t("Language", "Ngôn ngữ")].into_iter().enumerate() {
+            let b = bar(i, x, y, wide);
+            pen.text(name, bx(x + 8.0, b.y, LEFT - 8.0, 30.0), FONT, 13.0, 400, Align::Left, ink(c.text));
+            pen.round_box(b, 15.0, ink(c.track));
         }
-        for line in [y + CHOICES * ROW + GAP / 2.0, y + care() - GAP / 2.0] {
+        for line in [y + TOP + GAP / 2.0, y + care() - GAP / 2.0] {
             pen.line(&[(x + 8.0, line), (x + wide - 8.0, line)], 1.0, ink(c.line));
         }
         for (i, says) in MEANS.iter().chain([&KEPT]).enumerate() {
@@ -143,7 +147,16 @@ impl Prefs {
         for (r, what) in spots(x, y, wide) {
             let (on, at) = (self.on(what, vi), over == Some(what));
             let name = name(what, vi);
-            if matches!(what, Item::Right(_) | Item::Mood(_) | Item::Lang(_)) {
+            if what == Item::Figure {
+                // The one it has, and there are others.
+                if at {
+                    pen.round_edge(r, 13.0, 1.2, Ink(c.dim, 0.7));
+                }
+                pen.text(self.figure.name(vi), bx(r.x + 12.0, r.y, r.w - 44.0, r.h), FONT, 12.5, 650, Align::Left, ink(c.text));
+                pen.text("\u{E76C}", bx(r.right() - 28.0, r.y, 20.0, r.h), ICONS, 11.0, 400, Align::Center, ink(if at { c.text } else { c.dim }));
+                continue;
+            }
+            if matches!(what, Item::Right(_) | Item::Lang(_)) {
                 if on {
                     pen.round_box(r, 13.0, ink(c.knob));
                 }
@@ -255,9 +268,7 @@ pub fn name(i: Item, vi: bool) -> &'static str {
     let (en, viet) = match i {
         Item::Right(false) => ("Left", "Trái"),
         Item::Right(true) => ("Right", "Phải"),
-        Item::Mood(Mood::Calm) => ("Calm", "Lười"),
-        Item::Mood(Mood::Normal) => ("Normal", "Vừa"),
-        Item::Mood(Mood::Lively) => ("Lively", "Nghịch"),
+        Item::Figure => ("Figure", "Dáng mèo"),
         Item::Lang(Lang::Vi) => ("Tiếng Việt", "Tiếng Việt"),
         Item::Lang(Lang::En) => ("English", "English"),
         Item::Nest => ("Cushion in its corner", "Ổ nệm ở góc ngồi"),
@@ -286,9 +297,12 @@ mod tests {
         assert_eq!((p.to(Item::Nest), p.to(Item::Right(false))), (Do::Nest(false), Do::Right(false)));
         assert_eq!((p.to(Item::Care), Prefs::of(&Config { care: false, ..c }).to(Item::Care)), (Do::Care(false), Do::Care(true)));
         // Of every choice exactly one is on.
-        for of in choices() {
+        for of in &choices()[1..] {
             assert_eq!(of.iter().filter(|i| p.on(**i, true)).count(), 1, "{of:?}");
         }
+        // No two of them lie on one another.
+        let all = spots(0.0, 0.0, 300.0);
+        assert!(all.iter().enumerate().all(|(i, a)| all[i + 1..].iter().all(|b| a.0.right() <= b.0.x || b.0.right() <= a.0.x || a.0.bottom() <= b.0.y || b.0.bottom() <= a.0.y)));
         assert_eq!(choices().len() as f32, CHOICES);
         assert!(spots(0.0, 0.0, 300.0).iter().all(|s| s.0.right() <= 300.0 && s.0.bottom() <= high()));
     }

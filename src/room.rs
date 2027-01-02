@@ -8,7 +8,7 @@ use crate::decor::{self, Art, Decor, Offs, Sample, Slot, Yours};
 use crate::diorama::{Picture, HIGH, LEFT, TOP, WIDE};
 use crate::dress::{self, BARE, DYES};
 use crate::layer::Layer;
-use crate::life::Mood;
+use crate::figure::Figure;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
 use crate::pose::Act;
 use crate::props::{Prop, Props, Seen, Sheets};
@@ -75,7 +75,7 @@ pub enum Do {
     /// This breed in this coat.
     Cat(crate::breed::Who),
     Right(bool),
-    Mood(Mood),
+    Figure(Figure),
     Autostart(bool),
     Nest(bool),
     Care(bool),

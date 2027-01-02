@@ -59,7 +59,7 @@ cat has asked you for something and still waits. Rest the pointer on a button, o
 At first an arrow leads you there: the paw, the fridge, something to eat. Once the cat is old enough for what you cook it leads to the stove, and then it points out four more things on the card, the last of them where to read all about the cat.
 It waits while you do something else, can be skipped, and gives up after three starts. *See the guide again* in the settings brings it back (`src/guide.rs`).
 
-The *i* turns the card over, and a right click on the cat shows that side at once: breed, character, weight and where that is going, its age, how long it has been with you, what it thinks
+The *i* turns the card over, and a right click on the cat shows that side at once: breed, weight and where that is going, its age, how long it has been with you, what it thinks
 of you, what it needs, and how full it is, how much it has drunk and how agile it is (the three columns). That side is a cat itself: it has the ears of yours, in its colours, and the pads of a paw fill up the more it likes you.
 The icon beside the *i* opens its photos, on a card of their own, six to a page and the last one first. One is taken when it comes, and one with every year of its age, which is every twelve hours with Catio open (`src/diary.rs`). From ten years on the card only says *Grown up*. Click the name there to change it.
 A slim row there tells it what to do: go home, nap, deep sleep, or one of its expressions. The same four are the *Actions* on the first side.
@@ -84,6 +84,7 @@ A slim row there tells it what to do: go home, nap, deep sleep, or one of its ex
 - **Deep sleep** is for when you have to work: it goes to its cushion, too, and never wakes by itself. Meanwhile it gets neither hungry nor thirsty nor lonely, and its catcoins wait until it is up again. Only a bowl on the bar does not wait for it.
 - Whatever it eats beyond what it needs makes it fat, and running and hunger make it thin: five shapes, about two stomachs too much for the next one, and twenty minutes of running for the one before. A cat that has enough to eat never gets skinny, however much it plays; only hunger does that.
 - Behind that is something nobody is told: how fit the life of the last hours has made it (`fit` in `src/body.rs`), from how agile it was and how much it ran and walked. One lazy afternoon does nothing. But fed on kibble alone, with nobody to play with, a cat gets chubby in about a day with Catio open, without a single portion too many, and stays there. Good food or a toy now and then keeps it just right, and brings it back. Calm breeds, lazy characters and old cats get fat sooner, large, bare and lively ones later, and a kitten needs a lot of it to grow. One that had to starve saves what it can, and gets fatter of its next meals. The numbers are in `src/clock.rs` (`FORGETS` to `GROWS`), and `cargo test weeks_with -- --ignored --nocapture` shows what comes of them.
+- Or you choose its figure yourself, from pictures of your own cat in the settings: thin, fit, chubby, round, long, short or tall (`src/figure.rs`). Then it stays like that, whatever it eats and does, and makes no difference to anything but its looks. *Natural* is all of the above.
 - The **wardrobe** has 63 things to wear, 23 for the head, 18 for the neck and 22 for the body: from a beanie, a wizard hat, a tomato or a worn assassin's hood on its head, over a scarf, a camera or a string of pearls round its neck, to a hoodie, a yukata, a turtle shell, or the suit of a carrot or a watermelon on its body. The hood and the suit of the carrot belong together: with both on, the leaves are on its head only, and the cat is one whole carrot. And there is weather: a cloud that hangs over its head and rains on it, a suit of clouds, and a tornado that turns round it with leaves in it. That goes on by itself, also while the cat sleeps, and stands still only in the pictures on the cards.
   They are modelled in Blender (`art/hats.py`, `art/necks.py`, `art/coats.py`, `art/garden.py`, `art/sky.py`).
   The bell is a present, and the others cost from 10 coins for a simple one to 30 for a crown or a spacesuit, once and for all your cats. You start with 30. The card shows the head, the neck and the body: click one for everything there is for it, yours or in the shop.
@@ -264,7 +265,7 @@ delete both files, and a new kitten comes to you. Another breed or coat is the s
 
 ## Settings
 
-The gear on the card of the cat, or beside the playroom: another cat, its corner, its temper, the language (Vietnamese unless you choose English), what it may do, and a place for a gift code. Every change shows at once, and the card stays until you close it.
+The gear on the card of the cat, or beside the playroom: another cat, its corner, its figure, the language (Vietnamese unless you choose English), what it may do, and a place for a gift code. Every change shows at once, and the card stays until you close it.
 The first start also makes Catio start with Windows; the switch for that is here.
 
 Start Catio by hand and the card of the cat opens. Started with Windows or by Smooth, only the cat comes.

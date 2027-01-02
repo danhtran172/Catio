@@ -142,7 +142,7 @@ impl Cat {
         }
         self.grip = 0.0;
         self.puts_off();
-        self.scene(if again || offered { skits::UNMOVED } else { skits::TIRED_OF }, 1.0);
+        self.scene(if again || offered { skits::UNMOVED } else { skits::TIRED_OF });
         let other = self.mind.whims.best(self.mind.nature, Some(b.kind));
         if self.brisk(other) && self.game.idle < 60.0 && self.game.asked.is_none() && !self.temper.spent() && self.dice.roll() < 0.6 {
             // Not this one. That one!
@@ -164,7 +164,7 @@ impl Cat {
         if self.mind.whims.since < MISSES_GAMES * if now { 1.0 } else { 2.0 } || self.care.asks > 0.0 || self.game.patience > 0.0 || self.ball.is_some() || self.game.idle > 60.0 || !self.brisk(t) {
             return false;
         }
-        self.scene(skits::BEGS, 1.0);
+        self.scene(skits::BEGS);
         self.wishes(t, 11.0);
         self.game.begged += 1;
         self.game.patience = ASKS * (1 << self.game.begged.min(4)) as f32;
@@ -182,7 +182,7 @@ impl Cat {
         }
         self.game.rest = self.dice.between(2.5, 5.0);
         if self.dice.roll() < 0.35 + 0.5 * (KEEN - e) / (KEEN - BORED) {
-            self.scene(skits::LAZES, 1.0);
+            self.scene(skits::LAZES);
             self.game.lounge = true;
             self.game.rest += 5.0;
         }
@@ -197,7 +197,7 @@ impl Cat {
         self.game.vain = 0;
         self.temper.anger(0.07);
         self.mind.whims.warm(Toy::Laser, -0.06);
-        self.scene(skits::LOST, 1.0);
+        self.scene(skits::LOST);
         self.game.lounge = true;
         true
     }
@@ -207,7 +207,7 @@ impl Cat {
         if std::mem::take(&mut self.game.vain) > 5 {
             self.temper.cheer(0.3);
         }
-        self.scene(skits::CAUGHT, 1.0);
+        self.scene(skits::CAUGHT);
         self.grip = 6.0;
     }
 
@@ -231,7 +231,7 @@ impl Cat {
     }
     /// Hungry or thirsty, it goes to where the bowl always is, and nobody has filled it.
     pub(super) fn prowls(&mut self, g: &[Ground], w: &World, h: &Habits) {
-        self.scene(skits::PROWLS, 1.0);
+        self.scene(skits::PROWLS);
         let Some(at) = self.mind.whims.bowl.filter(|_| w.room().is_none()) else { return };
         let x = w.left + at * (w.right - w.left);
         let to = &g[under(g, x)];
@@ -263,7 +263,7 @@ impl Cat {
         }
         self.game.flinch = self.dice.between(10.0, 20.0);
         self.puts_off();
-        self.scene(skits::FLINCHES, 1.0);
+        self.scene(skits::FLINCHES);
         true
     }
     /// It has come to you, and now it is your turn.
@@ -282,7 +282,7 @@ mod tests {
     use crate::life::care::Fill;
     use crate::world::sample;
 
-    const H: Habits = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: false, kind: 1, guests: false, hides: false };
+    const H: Habits = Habits { s: 0.5, home_right: true, hunts: false, kind: 1, guests: false, hides: false };
     const HERE: Sense = Sense { pointer: (-900.0, -900.0), idle: 1.0, night: false };
 
     fn cat(seed: u64) -> (Cat, World) {

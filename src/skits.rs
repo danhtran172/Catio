@@ -859,12 +859,6 @@ pub const QUIRKS: [(&str, &[Skit]); 23] = [
 pub fn washes(a: Act) -> bool {
     matches!(a, Act::Groom | Act::Wash | Act::Bib | Act::Flank | Act::Leg | Act::Tail)
 }
-/// Too much for a cat that likes its peace.
-pub fn wild(steps: &[Step]) -> bool {
-    steps.iter().any(|s| {
-        matches!(s, Go(_, Gait::Run | Gait::Hop) | Do(Act::Spin | Act::Box | Act::Pounce | Act::Roll | Act::Dance | Act::Kick | Act::Flip | Act::Crab | Act::Skid | Act::Oiia | Act::Happy, _))
-    })
-}
 
 #[cfg(test)]
 pub const EVERY: &[&[Skit]] = &[

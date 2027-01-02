@@ -39,7 +39,7 @@ use crate::world::World;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -253,6 +253,8 @@ pub struct App {
     /// The card of the cat was open when the button went down.
     was: bool,
     last: Instant,
+    /// The same by the clock on the wall, which goes no faster for somebody who makes time fly in here.
+    wall: SystemTime,
     looked: Instant,
     /// When its memory was written down last.
     kept: Instant,
@@ -300,8 +302,10 @@ impl App {
         kitchen.read(&care);
         let mut decor = Decor::load();
         let mut purse = config::purse(&cfg.wear, &decor, cat.diary.with_you);
-        if purse.caught() {
-            purse.off(&mut cfg.wear, &mut decor);
+        // What it wears and is not yours, somebody has only written there.
+        let had = (cfg.wear, decor);
+        purse.off(&mut cfg.wear, &mut decor);
+        if purse.caught() || had != (cfg.wear, decor) {
             cfg.save();
             decor.save();
         }
@@ -352,6 +356,7 @@ impl App {
             grab: Grab::None,
             was: false,
             last: now,
+            wall: SystemTime::now(),
             looked: now,
             kept: now,
             alone: None,
@@ -480,7 +485,7 @@ impl App {
         match p {
             park::Pick::Enter => {
                 let c = &self.cat;
-                self.park.enter(park::Pass { name: self.cfg.name.clone(), who: self.cfg.who(), shape: c.needs.looks(), mop: mop(c), wear: self.cfg.on(), nature: c.mind.nature, young: c.diary.young() });
+                self.park.enter(park::Pass { name: self.cfg.name.clone(), who: self.cfg.who(), shape: c.looks(), mop: mop(c), wear: self.cfg.on(), nature: c.mind.nature, young: c.diary.young() });
             }
             // Asked for in the last moment it has not even left.
             park::Pick::Home if self.out => self.fetch(),
@@ -771,7 +776,8 @@ impl App {
         shop::Now {
             vi: room::vi(&self.cfg),
             who: self.cfg.who(),
-            shape: self.cat.needs.looks(),
+            shape: self.cat.looks(),
+            figure: self.cfg.figure,
             mop: mop(&self.cat),
             young: self.cat.diary.young(),
             wear: self.cfg.on(),
@@ -831,7 +837,7 @@ impl App {
         }
         let at = sys::pointer();
         let at = (at.0 as f32, at.1 as f32);
-        if self.away && !matches!(p, Close | Quit | Park) && !(self.out && matches!(p, Set(_))) {
+        if self.away && !matches!(p, Close | Quit | Park) && !(self.out && matches!(p, Set(_) | Figure(_))) {
             self.appear();
         }
         if self.chooses() && matches!(p, Fold | Close) {
@@ -855,6 +861,7 @@ impl App {
                 return;
             }
             Set(i) => return self.change(Prefs::of(&self.cfg).to(i)),
+            Figure(f) => return self.change(Do::Figure(f)),
             Adopt => return self.adopt(),
             // One sees at once what it looks like, on the card and on the bar.
             Wear(slot, what) => {
@@ -1337,7 +1344,7 @@ impl App {
         match d {
             Do::Cat(who) => (c.breed, c.coat) = who,
             Do::Right(r) => c.right = r,
-            Do::Mood(m) => c.mood = m,
+            Do::Figure(f) => c.figure = f,
             Do::Nest(n) => c.nest = n,
             Do::Care(on) => {
                 c.care = on;
@@ -1406,8 +1413,12 @@ impl App {
         match d {
             // A new cat introduces itself.
             Do::Cat(_) => self.cat.dress(),
+            // And so does one that looks different all of a sudden.
+            Do::Figure(f) => {
+                self.cat.figure = f;
+                self.cat.dress();
+            }
             Do::Right(_) if self.room.is_none() => self.cat.come_home(&self.world, &h),
-            Do::Mood(_) => self.cat.go_out(),
             Do::Care(_) => self.remember(),
             _ => {}
         }
@@ -1431,8 +1442,10 @@ impl App {
     /// Let time go by up to now, and paint.
     fn frame(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last).as_secs_f32().min(0.25);
-        let since = (now - self.last).as_secs_f32();
+        let wall = SystemTime::now();
+        let real = wall.duration_since(std::mem::replace(&mut self.wall, wall)).unwrap_or_default();
+        let since = (now - self.last).min(real).as_secs_f32();
+        let dt = since.min(0.25);
         self.last = now;
         self.news();
         self.unwrap_gifts();
@@ -1455,6 +1468,7 @@ impl App {
             }
             self.find(since);
         }
+        self.purse.looks();
         if self.purse.caught() {
             self.loses();
         }
@@ -1552,6 +1566,7 @@ impl App {
             self.cat.still = self.card.is_cat() && !self.cat.outside();
             self.cat.care.hair = if breed::of(self.cfg.who()).fluff > 1.0 { crate::clock::LONG_HAIR } else { 1.0 };
             self.cat.hare = breed::of(self.cfg.who()).hare();
+            self.cat.figure = self.cfg.figure;
             self.cat.care.born = crate::body::born(breed::BREEDS[self.cfg.who().0].id);
             // Small steps, however long it has been.
             let n = (dt * 60.0).ceil().max(1.0);
@@ -1563,7 +1578,7 @@ impl App {
             let wares = self.wares();
             self.shop.frame(since.min(0.1), &wares);
             let (deep, shape, mop, act) = (self.cat.deep(), self.cat.needs.shape, mop(&self.cat), self.cat.act);
-            self.cat.diary.wear = self.cfg.wear;
+            (self.cat.diary.wear, self.cat.diary.figure) = (self.cfg.wear, self.cfg.figure);
             if self.cfg.care {
                 self.cat.diary.live(dt, deep, shape, mop, act);
             }
@@ -1851,7 +1866,7 @@ impl App {
             spin: 0.0,
             shadow: c.shadow(&self.world, h),
             behind: c.behind(),
-            shape: c.needs.looks(),
+            shape: c.looks(),
             mop: mop(c),
             wear: self.cfg.on(),
             keep: false,
@@ -2001,14 +2016,14 @@ fn known<'a>(c: &'a Config, cat: &'a Cat, k: &'a Kitchen, room: &Option<Room>, p
         vi: room::vi(c),
         name: &c.name,
         who: c.who(),
-        shape: n.looks(),
+        shape: cat.looks(),
+        weighs: cat.needs.looks(),
         mop: mop(cat),
         needs: [n.full, n.wet, n.agile],
-        fat: n.shape,
+        fat: cat.fat(),
         points: cat.mind.bond.points(),
         level: cat.mind.bond.level(),
         days: cat.mind.days,
-        nature: cat.mind.nature,
         diary: &cat.diary,
         wants: [Wish::Eat, Wish::Drink].map(|w| cat.waits_for(w)),
         cfg: c,
@@ -2031,7 +2046,7 @@ fn mop(c: &Cat) -> f32 {
     ((0.55 - c.needs.fur) / 0.55).max(0.0)
 }
 fn habits(c: &Config, w: &World, young: f32) -> Habits {
-    Habits { s: config::SIZE * tall(young) * w.k / 100.0, home_right: c.right, mood: c.mood, hunts: true, kind: crate::skits::habits(c.who()), guests: true, hides: true }
+    Habits { s: config::SIZE * tall(young) * w.k / 100.0, home_right: c.right, hunts: true, kind: crate::skits::habits(c.who()), guests: true, hides: true }
 }
 
 fn register() -> Result<()> {
@@ -2585,7 +2600,7 @@ toured = yes");
         // From now on it is the same cat, whatever it looks like and however often it changes, a kitten as well as a grown one.
         for (i, (months, who)) in [(2.0, (3, 0)), (2.0, (0, 1)), (30.0, (7, 0)), (30.0, (5, 1))].into_iter().enumerate() {
             a.cat.diary.months = months;
-            a.cat.diary.photos = vec![crate::diary::Photo { month: months as u32, shape: 2.0, mop: 0.0, act: crate::pose::Act::Sit, wear: crate::dress::BARE }];
+            a.cat.diary.photos = vec![crate::diary::Photo { month: months as u32, shape: 2.0, mop: 0.0, act: crate::pose::Act::Sit, wear: crate::dress::BARE, figure: crate::figure::Figure::Free }];
             let has = |a: &App| (a.cat.diary.photos.clone(), a.cat.mind.nature, a.purse.coins(), a.purse.things(), a.cfg.name.clone());
             let was = (has(&a), a.cat.diary.with_you, a.cat.mind.bond.points());
             a.card.open(card::Kind::Breeds, &a.world, a.card.by());
@@ -2821,7 +2836,8 @@ toured = yes");
     fn it_brings_coins_to_the_bar() {
         assert!(std::env::var_os("CATIO_HOME").is_some() && std::env::var_os("CATIO_TRIAL").is_some());
         register().unwrap();
-        config::keep_purse(&Purse::default());
+        // Long enough for a birthday.
+        config::keep_purse(&Purse::parse("played = 39600\nbought ="));
         // It knows you, so no room opens.
         Config { met: true, ..Config::default() }.save();
         let mut a = App::new(false).unwrap();
@@ -3134,7 +3150,7 @@ toured = yes");
         let mut wear = crate::dress::BARE;
         wear.wear(1, Some(4));
         Config { met: true, wear, ..Config::default() }.save();
-        config::keep_purse(&Purse::parse("coins = 77\nfinds = 100\npile = 0.5 3"));
+        config::keep_purse(&Purse::parse("coins = 77\nthings = scarf\nfinds = 100\npile = 0.5 3"));
         let set = card::Pick::Set(crate::prefs::Item::Care);
         let mut a = App::new(false).unwrap();
         a.icon(false);
@@ -3278,6 +3294,29 @@ toured = yes");
         assert!(a.cfg.nest != was && a.card.is(card::Kind::Settings) && a.room.is_none());
         photo("02-settings", &a);
         a.tend(nest);
+        // What it is built like, seen at once and kept. Without one it is as it was.
+        use crate::figure::Figure;
+        let figure = card::Pick::Figure;
+        over(&mut a, card::Pick::Set(crate::prefs::Item::Figure));
+        let card = a.card.window();
+        tap(&mut a, card);
+        go(&mut a, 0.6);
+        assert!(a.card.is(card::Kind::Figures));
+        over(&mut a, figure(Figure::Long));
+        tap(&mut a, card);
+        // From now on that stands still.
+        let weighs = a.cat.needs.shape;
+        go(&mut a, 0.8);
+        photo("02-figure", &a);
+        assert!(a.cat.shape.long > 0.0 && a.card.is(card::Kind::Figures) && Config::load().figure == Figure::Long);
+        a.tend(figure(Figure::Round));
+        go(&mut a, 0.2);
+        assert!(a.cat.looks() == 4.0 && a.cat.needs.shape == weighs && a.cat.shape.long == 0.0);
+        a.tend(figure(Figure::Free));
+        go(&mut a, 0.2);
+        assert!((a.cat.looks() - weighs).abs() < 0.1);
+        a.tend(card::Pick::Settings);
+        go(&mut a, 0.4);
         // Its name, letter by letter.
         a.cfg.name.clear();
         a.tend(card::Pick::Close);

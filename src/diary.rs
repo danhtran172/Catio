@@ -2,6 +2,7 @@
 //! Like everything about the cat it only goes on while the program runs. Only its birthday goes by the calendar.
 use crate::clock::{ADULT, BORN, GROWN, HALF, HOUR, MONTH, RIPE, SLOWLY};
 use crate::dress::{Outfit, BARE};
+use crate::figure::Figure;
 use crate::pose::Act;
 
 /// How it was when it was that many months old. A picture is painted again from this whenever you look at it.
@@ -12,7 +13,10 @@ pub struct Photo {
     pub mop: f32,
     pub act: Act,
     pub wear: Outfit,
+    pub figure: Figure,
 }
+/// A figure that you have chosen stands behind the clothes. Who does not know that word yet passes it over.
+const FIGURE: &str = "figure:";
 /// Whatever else it was up to, it sat down for the picture.
 const POSES: [Act; 14] =
     [Act::Sit, Act::Loaf, Act::Sleep, Act::Groom, Act::Stretch, Act::Yawn, Act::Sphinx, Act::Side, Act::Belly, Act::Sprawl, Act::Beg, Act::Wave, Act::Proud, Act::Upside];
@@ -36,11 +40,12 @@ pub struct Diary {
     pub photos: Vec<Photo>,
     /// What it has on right now, for the next picture. Nobody writes that down here.
     pub wear: Outfit,
+    pub figure: Figure,
 }
 impl Default for Diary {
     /// One that nobody has written an age down for was here before there were kittens.
     fn default() -> Diary {
-        Diary { with_you: 0.0, months: ADULT, came: 0, day: 0, ate: 0.0, ran: 0.0, was: None, photos: vec![], wear: BARE }
+        Diary { with_you: 0.0, months: ADULT, came: 0, day: 0, ate: 0.0, ran: 0.0, was: None, photos: vec![], wear: BARE, figure: Figure::Free }
     }
 }
 impl Diary {
@@ -79,7 +84,7 @@ impl Diary {
         // One when it comes, and one with every year of its age.
         let month = self.months as u32;
         if self.photos.last().is_none_or(|p| p.month / 12 < month / 12) {
-            self.photos.push(Photo { month, shape, mop, act: if POSES.contains(&act) { act } else { Act::Sit }, wear: self.wear });
+            self.photos.push(Photo { month, shape: self.figure.fat().unwrap_or(shape), mop, act: if POSES.contains(&act) { act } else { Act::Sit }, wear: self.wear, figure: self.figure });
         }
     }
     /// It is this day now. What was yesterday does not count.
@@ -117,6 +122,9 @@ impl Diary {
         }
         for p in &self.photos {
             to += format!("photo {} = {:.2} {:.2} {:?} {}", p.month, p.shape, p.mop, p.act, p.wear.write()).trim_end();
+            if p.figure != Figure::Free {
+                to += &format!(" {FIGURE}{}", p.figure.id());
+            }
             to += "\n";
         }
         to
@@ -129,8 +137,12 @@ impl Diary {
             if let (Some(shape), Some(mop)) = (part(4.0), part(1.0)) {
                 let act = of.next().and_then(|a| POSES.into_iter().find(|p| format!("{p:?}") == a)).unwrap_or(Act::Sit);
                 let mut wear = BARE;
-                of.for_each(|w| wear.read(w, true));
-                self.photos.push(Photo { month, shape, mop, act, wear });
+                let mut figure = Figure::Free;
+                of.for_each(|w| match w.strip_prefix(FIGURE) {
+                    Some(f) => figure = Figure::of(f).unwrap_or_default(),
+                    None => wear.read(w, true),
+                });
+                self.photos.push(Photo { month, shape, mop, act, wear, figure });
             }
             return;
         }
@@ -216,7 +228,7 @@ mod tests {
         assert_eq!(d.photos.iter().map(|p| (p.month, p.act)).collect::<Vec<_>>(), [(12, Act::Sit), (24, Act::Sit), (36, Act::Sit)]);
         assert!((d.hours() - 24.1).abs() < 0.01);
         // One that has a picture for every month, from before, waits until it is a year older.
-        let was = |month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: BARE };
+        let was = |month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: BARE, figure: Figure::Free };
         let mut old = Diary { months: 14.5, photos: vec![was(12), was(13), was(14)], ..Diary::default() };
         pass(&mut old, 9.4, 2.0);
         assert_eq!(old.photos.len(), 3);
@@ -308,8 +320,8 @@ mod tests {
         let mut wear = BARE;
         wear.wear(1, Some(3));
         wear.paint(3, 0x102030);
-        let photos = vec![Photo { month: 12, shape: 2.0, mop: 0.0, act: Act::Sit, wear: BARE }, Photo { month: 13, shape: 3.25, mop: 0.5, act: Act::Belly, wear }];
-        let d = Diary { with_you: 7300.0, months: 13.5, came: 7, day: 9, ate: 1.5, ran: 90.0, was: Some(2.5), photos, wear: BARE };
+        let photos = vec![Photo { month: 12, shape: 2.0, mop: 0.0, act: Act::Sit, wear: BARE, figure: Figure::Free }, Photo { month: 13, shape: 3.25, mop: 0.5, act: Act::Belly, wear, figure: Figure::Long }];
+        let d = Diary { with_you: 7300.0, months: 13.5, came: 7, day: 9, ate: 1.5, ran: 90.0, was: Some(2.5), photos, wear: BARE, figure: Figure::Free };
         let mut e = Diary::default();
         let text = d.write() + "photo x = 1\nphoto 14 = no\nmonths = NaN\nate = -3\n";
         text.lines().filter_map(|l| l.split_once(" = ")).for_each(|(k, v)| e.read(k, v));

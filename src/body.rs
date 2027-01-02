@@ -16,10 +16,12 @@ pub struct Build {
     pub hair: f32,
     /// How quickly it gets hungry, and thirsty.
     pub pace: Pace,
+    /// You have chosen what it looks like, so it keeps the weight it has: see `figure`.
+    pub set: bool,
 }
 impl Default for Build {
     fn default() -> Build {
-        Build { burns: 1.0, hair: 1.0, pace: (1.0, 1.0) }
+        Build { burns: 1.0, hair: 1.0, pace: (1.0, 1.0), set: false }
     }
 }
 /// How quickly it gets hungry, and how quickly thirsty. An ordinary grown cat is 1.
@@ -95,7 +97,7 @@ impl Body {
         Body { shape, ..Body::default() }
     }
     pub fn live(&mut self, dt: f32, toil: Toil, b: Build) {
-        let slow = if toil == Toil::Sleep { 0.5 } else { 1.0 };
+        let (slow, had) = (if toil == Toil::Sleep { 0.5 } else { 1.0 }, self.shape);
         // What one stomach holds is that much of a shape.
         let worth = 1.0 / PORTION / SHAPE;
         // More than enough is digested in no time, and stays with it.
@@ -129,6 +131,9 @@ impl Body {
         self.agile *= 0.5f32.powf(dt * slow / STIFFENS);
         if self.full <= 0.0 {
             self.shape -= dt * slow / STARVES;
+        }
+        if b.set {
+            self.shape = had;
         }
         self.fur -= dt * b.hair / SHAGS;
         let on = (dt / PASSES).min(self.eaten);
@@ -418,11 +423,25 @@ mod tests {
         [&mut saves, &mut other].into_iter().for_each(|b| lives(b, 6, Food::Kibble, 120.0, Build::default()));
         assert!(saves.shape > other.shape + 0.02, "{saves:?} {other:?}");
     }
+    /// Everything else goes on as ever.
+    #[test]
+    fn one_whose_figure_is_chosen_keeps_its_weight() {
+        let set = Build { set: true, ..Build::default() };
+        let (mut a, mut b) = (Body { shape: 2.6, ..Body::default() }, Body { shape: 2.6, ..Body::default() });
+        for _ in 0..3 {
+            [(&mut a, set), (&mut b, Build::default())].into_iter().for_each(|(b, of)| {
+                (0..4).for_each(|_| b.eat(Food::Kibble, 1.0));
+                (0..720).for_each(|i| b.live(5.0, if i % 3 == 0 { Toil::Run } else { Toil::Rest }, of));
+            });
+        }
+        assert!(a.shape == 2.6 && b.shape != 2.6, "{a:?} {b:?}");
+        assert_eq!((a.wet, a.agile, a.fur, a.bowel), (b.wet, b.agile, b.fur, b.bowel));
+    }
     #[test]
     fn nothing_leaves_its_bounds() {
         let mut b = Body::default();
         for i in 0..3000 {
-            b.live(30.0, [Toil::Sleep, Toil::Rest, Toil::Walk, Toil::Run][i / 40 % 4], Build { burns: 0.7, hair: 1.6, pace: (1.95, 1.7) });
+            b.live(30.0, [Toil::Sleep, Toil::Rest, Toil::Walk, Toil::Run][i / 40 % 4], Build { burns: 0.7, hair: 1.6, pace: (1.95, 1.7), set: false });
             if i % 7 == 0 && i % 900 < 500 {
                 b.eat(Food::ALL[i % 6], 1.0);
             }

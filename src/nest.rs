@@ -348,11 +348,10 @@ impl Bed {
 mod tests {
     use super::*;
     use crate::decor::CUSHION;
-    use crate::life::Mood;
     use crate::sheet;
     use crate::world::sample;
 
-    const H: Habits = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: false, kind: 1, guests: false, hides: true };
+    const H: Habits = Habits { s: 0.5, home_right: true, hunts: false, kind: 1, guests: false, hides: true };
 
     #[test]
     fn a_free_corner_gets_an_island() {

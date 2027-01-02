@@ -26,6 +26,8 @@ fn what(n: &Notice, vi: bool) -> &'static str {
         (true, true) => "Coins that your cat did not find, and the things bought with them.",
         (false, true) if vi => "Gồm vật phẩm không mua bằng xu mèo tìm được.",
         (false, true) => "Things that were not bought with coins your cat found.",
+        (false, false) if vi => "Phát hiện số liệu trong ví bị sửa.",
+        (false, false) => "Somebody has changed the numbers in the purse.",
         _ if vi => "Gồm xu không do mèo tìm được.",
         _ => "Coins that your cat did not find.",
     }
@@ -45,7 +47,7 @@ fn number(n: u32, vi: bool) -> String {
 /// The lines with a number, and whether that is gone. Of what there was none there is no line.
 fn rows(n: &Notice, vi: bool) -> Vec<(&'static str, u32, bool)> {
     let t = |en, viet| if vi { viet } else { en };
-    let all = [(t("Illegal coins", "Xu phi pháp"), n.coins, true), (t("Fine, 20%", "Phạt 20%"), n.fine, true), (t("Left", "Còn lại"), n.left, false)];
+    let all = [(t("Illegal coins", "Xu phi pháp"), n.coins, true), (t("Fine, 36%", "Phạt 36%"), n.fine, true), (t("Left", "Còn lại"), n.left, false)];
     all.into_iter().filter(|r| r.1 > 0 || !r.2).collect()
 }
 /// How high the lines above the numbers are, and all of it.

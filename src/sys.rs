@@ -284,6 +284,36 @@ pub fn below_bar(me: HWND) -> bool {
     }
 }
 
+/// What Windows calls this computer. It stays here: only the sum below the purse knows it, see `Purse::sealed`.
+pub fn machine() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let mut s = [0u16; 64];
+        let mut n = size_of_val(&s) as u32;
+        let there = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\Cryptography"), w!("MachineGuid"), RRF_RT_REG_SZ, None, Some(s.as_mut_ptr() as _), Some(&mut n)).is_ok() };
+        if there { String::from_utf16_lossy(&s[..(n as usize / 2).min(s.len())]).trim_end_matches('\0').into() } else { String::new() }
+    })
+}
+const KEPT: PCWSTR = w!("Software\\Catio");
+/// The last purse that was written. Empty if there is none.
+pub fn kept(name: PCWSTR) -> String {
+    let mut n = 0u32;
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, KEPT, name, RRF_RT_REG_SZ, None, None, Some(&mut n)).is_err() {
+            return String::new();
+        }
+        let mut s = vec![0u16; n as usize / 2 + 1];
+        n = s.len() as u32 * 2;
+        if RegGetValueW(HKEY_CURRENT_USER, KEPT, name, RRF_RT_REG_SZ, None, Some(s.as_mut_ptr() as _), Some(&mut n)).is_err() {
+            return String::new();
+        }
+        String::from_utf16_lossy(&s).trim_end_matches('\0').into()
+    }
+}
+pub fn keep(name: PCWSTR, purse: &str) {
+    let s: Vec<u16> = purse.encode_utf16().chain([0]).collect();
+    unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, KEPT, name, REG_SZ.0, Some(s.as_ptr() as _), s.len() as u32 * 2) };
+}
 pub fn dark() -> bool {
     let (mut v, mut n) = (1u32, 4u32);
     unsafe {
@@ -385,6 +415,17 @@ pub fn set_autostart(on: bool) {
 mod tests {
     use super::{dark_indoors, room_time};
 
+    #[test]
+    fn a_purse_is_kept_as_it_was() {
+        use super::*;
+        let (name, text) = (w!("trial"), format!("coins = 5\n{}", "bought = bow:10\n".repeat(400)));
+        for t in [&text[..], "", "coins = 6\n"] {
+            keep(name, t);
+            assert_eq!(kept(name), t);
+        }
+        assert!(unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, KEPT, name) }.is_ok() && kept(name).is_empty());
+        assert!(machine().len() > 30);
+    }
     /// An hour outside is a whole day in the room, half of it dark.
     #[test]
     fn a_day_in_the_room_takes_an_hour() {

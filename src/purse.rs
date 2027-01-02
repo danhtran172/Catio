@@ -5,6 +5,8 @@ use crate::clock::*;
 use crate::decor::{file, Decor, Slot, Yours};
 use crate::dress::{self, Outfit, MANY, THINGS};
 use crate::pantry::Food;
+use crate::twin::Twin;
+use crate::update;
 
 /// What they are called, in both languages.
 pub const NAME: &str = "catcoin";
@@ -13,6 +15,13 @@ const MOST: u32 = 999_999;
 /// Before there was a list of what was bought, an hour with something in full screen counted as three quarters of one. Nobody knows how many of those
 /// there were, so all of them may have been.
 const MISSED: f64 = 4.0 / 3.0;
+/// The day before there was a cat at all: nobody has played for longer than since then. In seconds, like all times of the calendar.
+pub const BORN: u64 = 1_798_156_800;
+const YEAR: u64 = 365 * 86_400;
+/// So many at most may have come from codes before there was a sum below the file. Nobody can tell whether those codes were real.
+const CODES: u32 = 1000;
+/// Goes into the sum below the file.
+const SALT: &str = "what the cat has found";
 /// Two piles are never closer than that, as a part of the width of the screen.
 const APART: f32 = 0.035;
 
@@ -68,10 +77,12 @@ pub struct Purse {
     house: Yours,
     /// What of `Food::ALL` you can cook.
     dishes: [bool; 6],
+    /// The same numbers once more, so that it is noticed if another program writes over them. Nothing: nobody looks, as in most trials.
+    twin: Option<Twin>,
 }
 impl Default for Purse {
     fn default() -> Purse {
-        Purse { coins: GIFT, piles: vec![], few: 0, whole: 0, slept: 0, party: 0, birthdays: None, finds: 0.0, bakes: BAKES, together: 0.0, played: None, gifts: 0, bought: vec![], caught: false, codes: vec![], notice: None, seized: vec![], things: std::array::from_fn(|i| THINGS[i].price == 0), house: Yours::default(), dishes: DISHES.map(|price| price == 0) }
+        Purse { coins: GIFT, piles: vec![], few: 0, whole: 0, slept: 0, party: 0, birthdays: None, finds: 0.0, bakes: BAKES, together: 0.0, played: None, gifts: 0, bought: vec![], caught: false, codes: vec![], notice: None, seized: vec![], things: std::array::from_fn(|i| THINGS[i].price == 0), house: Yours::default(), dishes: DISHES.map(|price| price == 0), twin: None }
     }
 }
 /// Everything that can be bought.
@@ -101,6 +112,10 @@ impl Item {
             Item::House(s, i) => file(s, i, false),
         }
     }
+}
+/// What is left of so many after the fine.
+fn fined(n: u32) -> u32 {
+    n.min(MOST) * (100 - FINE) / 100
 }
 /// How eagerly a cat that is well looks for coins.
 pub fn zeal(l: Level) -> f32 {
@@ -161,7 +176,7 @@ impl Purse {
         }
     }
     /// If there is more than can have come by now, with what it has cost and what lies about, somebody has written it there. Then the latest things
-    /// are locked again until the others can have been paid for, of the coins there is no more than goes with those, and one in `FINE` of them is gone too.
+    /// are locked again until the others can have been paid for, of the coins there is no more than goes with those, and `FINE` in a hundred of them are gone too.
     /// The hour that has just begun does not count for that, or the next honest coins would already be too many. True if it was so.
     fn honest(&mut self) -> bool {
         let Some(most) = self.most() else { return false };
@@ -182,12 +197,72 @@ impl Purse {
             (self.few, self.whole, self.slept, self.party) = (0, 0, 0, 0);
         }
         let left = (room - self.found()).min(self.coins.min(MOST) as u64) as u32;
-        self.coins = left * (FINE - 1) / FINE;
+        self.coins = fined(left);
         self.caught = true;
         let was = self.notice.unwrap_or_default();
         let took = (had - self.found() - left as u64).min(u32::MAX as u64) as u32;
         self.notice = Some(Notice { coins: was.coins.saturating_add(took), fine: was.fine.saturating_add(left - self.coins), left: self.coins, things: was.things || self.seized.len() > things });
         true
+    }
+    /// Another number for everything else that can be yours, and for what it has cost.
+    fn owns(&self) -> u64 {
+        Item::all().fold(self.worth(), |n, i| n.wrapping_mul(31).wrapping_add(self.has(i) as u64 + 1))
+    }
+    fn numbers(&self) -> [u64; 5] {
+        [self.coins as u64, self.played.unwrap_or(0.0).to_bits(), self.gifts as u64, self.found(), self.owns()]
+    }
+    fn hours(&self) -> u32 {
+        (self.played.unwrap_or(0.0) / HOUR as f64).ceil() as u32
+    }
+    /// Until now every hour could bring more, and nobody loses what came then.
+    fn honours(&mut self) {
+        self.gifts = self.gifts.saturating_add(self.hours().saturating_mul(ONCE - HOURLY)).min(MOST);
+    }
+    /// From now on nobody else may change the numbers.
+    pub fn watch(&mut self) {
+        self.lists();
+        self.twin = Some(Twin::new(self.numbers()));
+    }
+    /// Somebody has written other numbers over these since the last time: then they are what they were, and it costs as much as too many coins do.
+    /// It does not cost more as long as you have not read that.
+    fn guard(&mut self) {
+        let Some(was) = self.twin.as_ref().map(Twin::read).filter(|w| *w != self.numbers()) else { return };
+        let had = self.coins as u64 + self.found();
+        (self.coins, self.played, self.gifts) = (was[0] as u32, Some(f64::from_bits(was[1])), was[2] as u32);
+        if self.found() != was[3] {
+            self.piles.clear();
+            (self.few, self.whole, self.slept, self.party) = (0, 0, 0, 0);
+        }
+        let mut things = false;
+        if self.owns() != was[4] {
+            // What is in no list, nobody has paid for.
+            for i in Item::all().filter(|i| self.has(*i) && self.bought.iter().all(|b| b.0 != *i)).collect::<Vec<_>>() {
+                self.gets(i, false);
+                self.seized.retain(|s| *s != i);
+                self.seized.push(i);
+                things = true;
+            }
+            self.bought.iter_mut().for_each(|b| b.1 = b.0.price());
+        }
+        let took = had.saturating_sub(self.coins as u64 + self.found()).min(u32::MAX as u64) as u32;
+        let told = self.notice.unwrap_or_default();
+        let fine = if self.notice.is_none() { self.coins - fined(self.coins) } else { 0 };
+        self.coins -= fine;
+        self.notice = Some(Notice { coins: told.coins.max(took), fine: told.fine + fine, left: self.coins, things: told.things || things });
+        self.caught = true;
+    }
+    /// Everything that changes the numbers goes through here.
+    fn safely<T>(&mut self, change: impl FnOnce(&mut Purse) -> T) -> T {
+        self.guard();
+        let done = change(self);
+        if self.twin.is_some() {
+            self.watch();
+        }
+        done
+    }
+    /// Is all of it still as it was, and no more than it can be?
+    pub fn looks(&mut self) {
+        self.safely(|p| p.honest());
     }
     /// What there is to tell about that.
     pub fn notice(&self) -> Option<Notice> {
@@ -229,15 +304,21 @@ impl Purse {
     /// From now on the hours count. A purse from before that has been here as long as the cat, which may have become as fond of you as can be.
     /// True if there was too much in it.
     pub fn counts(&mut self, with_you: f64) -> bool {
-        if self.played.is_none() {
-            self.played = Some(with_you * MISSED);
-            self.gifts = Level::Family as u32 * PILE + self.birthdays.unwrap_or(0).min(9) * PARTY;
-        }
-        self.honest()
+        self.safely(|p| {
+            if p.played.is_none() {
+                p.played = Some(with_you * MISSED);
+                p.gifts = Level::Family as u32 * PILE + p.birthdays.unwrap_or(0).min(9) * PARTY;
+                p.honours();
+            }
+            p.honest()
+        })
     }
     /// Time goes by. `zeal` is 0 for a cat that has other worries, and `deep` is one that is fast asleep: it goes nowhere,
     /// and what there would have been meanwhile waits for the next time it goes, together with what it had not brought yet.
     pub fn live(&mut self, dt: f32, zeal: f32, deep: bool) {
+        self.safely(|p| p.goes_on(dt, zeal, deep));
+    }
+    fn goes_on(&mut self, dt: f32, zeal: f32, deep: bool) {
         self.bakes = (self.bakes + dt).min(BAKES);
         self.played = self.played.map(|s| s + dt as f64);
         self.honest();
@@ -261,15 +342,19 @@ impl Purse {
     /// One whole pile, without the wait.
     #[cfg(test)]
     pub fn heap(&mut self) {
-        self.whole += 1;
+        self.safely(|p| p.whole += 1);
     }
     /// It has had so many birthdays. One more than the last time is a party, also if the day itself has gone by; true if this was one.
     pub fn turns(&mut self, birthdays: u32) -> bool {
+        let most = self.played.map_or(u32::MAX, |s| (s / YEARLY as f64) as u32);
         let last = self.birthdays.get_or_insert(birthdays);
+        let birthdays = birthdays.min(most);
         let more = birthdays > *last;
         *last = birthdays.max(*last);
-        self.party += more as u32;
-        self.gifts = (self.gifts + more as u32 * PARTY).min(MOST);
+        self.safely(|p| {
+            p.party += more as u32;
+            p.gifts = (p.gifts + more as u32 * PARTY).min(MOST);
+        });
         more
     }
     /// The code with this number brings so many, as a present. False if it has done that before.
@@ -277,8 +362,10 @@ impl Purse {
         let new = !self.codes.contains(&code);
         if new {
             self.codes.push(code);
-            self.put(n);
-            self.gifts = (self.gifts + n).min(MOST);
+            self.safely(|p| {
+                p.put(n);
+                p.gifts = (p.gifts + n).min(MOST);
+            });
         }
         new
     }
@@ -294,6 +381,9 @@ impl Purse {
     }
     /// It has put so many down there, or right beside that if something is in the way. `taken`: from where to where, like the place itself.
     pub fn lay(&mut self, at: f32, n: u32, taken: &[(f32, f32)]) {
+        self.safely(|p| p.lays(at, n, taken));
+    }
+    fn lays(&mut self, at: f32, n: u32, taken: &[(f32, f32)]) {
         // Only what it has found.
         let (from, much) = match n {
             0 => return,
@@ -313,9 +403,11 @@ impl Purse {
     }
     /// You pick this one up. Tells what it was.
     pub fn pick(&mut self, i: usize) -> Option<Pile> {
-        let p = (i < self.piles.len()).then(|| self.piles.remove(i))?;
-        self.put(p.n);
-        Some(p)
+        self.safely(|me| {
+            let p = (i < me.piles.len()).then(|| me.piles.remove(i))?;
+            me.put(p.n);
+            Some(p)
+        })
     }
     /// There is one at the stove, for the next game.
     pub fn baked(&self) -> bool {
@@ -324,14 +416,14 @@ impl Purse {
     /// There is one right now. Before its time it is a present.
     pub fn bake(&mut self) {
         if !self.baked() {
-            self.gifts = (self.gifts + TREAT).min(MOST);
+            self.safely(|p| p.gifts = (p.gifts + TREAT).min(MOST));
         }
         self.bakes = BAKES;
     }
     /// You have won it.
     pub fn won(&mut self) {
         if std::mem::take(&mut self.bakes) >= BAKES {
-            self.put(TREAT);
+            self.safely(|p| p.put(TREAT));
         }
     }
     pub fn things(&self) -> [bool; MANY] {
@@ -369,6 +461,9 @@ impl Purse {
     }
     /// Only with what is honestly there. False if that is not enough, and then nothing is gone.
     fn pay(&mut self, i: Item) -> bool {
+        self.safely(|p| p.pays(i))
+    }
+    fn pays(&mut self, i: Item) -> bool {
         self.honest();
         let Some(left) = self.coins.checked_sub(i.price()).filter(|_| !self.has(i)) else { return false };
         self.coins = left;
@@ -382,8 +477,57 @@ impl Purse {
         self.coins = self.coins.saturating_add(n).min(MOST);
     }
 
+    /// The same with the time, and with a sum below it that no longer fits once somebody has written something else there, or has brought the file from
+    /// another computer than this one, which is `here`.
+    pub fn sealed(&self, now: u64, here: &str) -> String {
+        let text = format!("{}at = {now}\n", self.write());
+        format!("{text}seal = {}\n", sum(&text, here))
+    }
+    /// What is in the file. `kept` is the last one that was written here, for when somebody has changed it or an older Catio has written it, which knows
+    /// no sum. Then it may have gone on since that time, but it was not there for longer than that, and where none was kept, not for longer than the cat,
+    /// which has been `with_you` for so many seconds. True if it has to be written again, and true if nobody has ever closed one here: then what it wears and what
+    /// stands in the room is yours as well, as it was in those days.
+    pub fn open(text: &str, kept: &str, now: u64, with_you: f64, here: &str) -> (Purse, bool, bool) {
+        let whole = fits(kept, here);
+        if fits(text, here) {
+            return (Purse::parse(text), false, false);
+        }
+        if text.trim().is_empty() {
+            // Somebody new, or one who begins again.
+            let new = whole || with_you == 0.0;
+            return (Purse { played: new.then_some(0.0), ..Purse::default() }, whole, !whole);
+        }
+        let was = if whole { Purse::parse(kept) } else { Purse { gifts: Level::Family as u32 * PILE, ..Purse::default() } };
+        let at = kept.lines().filter_map(|l| l.strip_prefix("at = ")).find_map(|s| s.parse().ok()).filter(|_| whole).unwrap_or(BORN);
+        let since = now.saturating_sub(at) as f64;
+        let longest = if whole { was.played.unwrap_or(0.0) + since } else { since.min(with_you * MISSED + HOUR as f64) };
+        let mut p = Purse::parse(text);
+        p.played = p.played.or(was.played).map(|s| s.min(longest));
+        if whole {
+            // Presents have come since then only if they can come again: nobody knows about them here.
+            (p.gifts, p.codes, p.birthdays) = (p.gifts.min(was.gifts), was.codes, was.birthdays);
+            // What was not there, somebody has written there, and not bought.
+            p.bought.retain(|b| b.1 >= b.0.price() || was.bought.contains(b));
+        } else {
+            p.birthdays = p.birthdays.map(|n| n.min((since as u64 / YEAR) as u32));
+            let codes = if p.codes.is_empty() { 0 } else { CODES };
+            p.gifts = p.gifts.min(was.gifts + codes + p.birthdays.unwrap_or(0).min(9) * PARTY);
+            p.bought.iter_mut().for_each(|b| b.1 = b.1.max(b.0.price()));
+            if p.played.is_some() {
+                p.honours();
+            }
+        }
+        (p, true, !whole)
+    }
     /// Lines for the file.
     pub fn write(&self) -> String {
+        // Not what somebody has written over it in this very moment.
+        if self.twin.as_ref().is_some_and(|t| t.read() != self.numbers()) {
+            let mut p = self.clone();
+            p.guard();
+            p.twin = None;
+            return p.write();
+        }
         let piles: String = self.piles.iter().map(|p| format!("pile = {:.4} {}\n", p.at, p.n)).collect();
         let things = THINGS.iter().zip(self.things).filter(|t| t.1).map(|t| t.0.id).collect::<Vec<_>>().join(" ");
         let dishes = Food::ALL.iter().filter(|f| self.dishes[**f as usize]).map(|f| f.id()).collect::<Vec<_>>().join(" ");
@@ -444,6 +588,13 @@ impl Purse {
         }
         p
     }
+}
+
+fn sum(text: &str, here: &str) -> String {
+    update::sha256(format!("{text}{SALT}{here}").as_bytes())
+}
+fn fits(text: &str, here: &str) -> bool {
+    text.rsplit_once("seal = ").is_some_and(|(text, seal)| seal.trim().len() == 64 && seal.trim() == sum(text, here))
 }
 
 #[cfg(test)]
@@ -520,8 +671,8 @@ mod tests {
         let all: Vec<Item> = Item::all().collect();
         let mut p = Purse { coins: 5000, ..four() };
         assert!(p.counts(0.0));
-        let kept = GIFT + 160;
-        let all_of_it = Notice { coins: 5000 - kept, fine: kept - kept * 4 / 5, left: kept * 4 / 5, things: false };
+        let kept = GIFT + 4 * HOURLY;
+        let all_of_it = Notice { coins: 5000 - kept, fine: kept - fined(kept), left: fined(kept), things: false };
         assert_eq!((p.notice(), Purse::parse(&p.write()).notice()), (Some(all_of_it), Some(all_of_it)));
         p.read();
         assert_eq!((p.notice(), Purse::parse(&p.write()).notice()), (None, None));
@@ -552,34 +703,154 @@ mod tests {
     #[test]
     fn a_code_brings_its_coins_once() {
         let mut p = four();
-        p.coins = GIFT + 200;
+        p.coins = GIFT + 5 * HOURLY;
         assert!(p.redeem(7, 5000) && !p.redeem(7, 5000));
-        assert_eq!((p.counts(0.0), p.coins), (false, GIFT + 5200));
+        assert_eq!((p.counts(0.0), p.coins), (false, GIFT + 5 * HOURLY + 5000));
         let mut p = Purse::parse(&p.write());
         assert!(!p.redeem(7, 5000) && p.redeem(8, 1) && !p.counts(0.0));
-        assert_eq!(p.coins, GIFT + 5201);
+        assert_eq!(p.coins, GIFT + 5 * HOURLY + 5001);
         assert!(!Purse::default().write().contains("code"));
     }
-    /// Two hours, 30 to begin with and a code for 100: up to 210 are honest. What the code brought stays allowed for whoever is caught, too.
+    /// Two hours, 30 to begin with and a code for 100: up to 200 are honest. What the code brought stays allowed for whoever is caught, too.
     #[test]
     fn what_a_code_brings_may_be_there_on_top() {
         let with = |more: u32| {
-            let mut p = Purse { coins: GIFT + 80, played: Some(2.0 * HOUR as f64), ..Purse::default() };
-            assert!(p.redeem(7, 100) && p.coins == 210);
+            let mut p = Purse { coins: GIFT + 2 * HOURLY, played: Some(2.0 * HOUR as f64), ..Purse::default() };
+            assert!(p.redeem(7, 100) && p.coins == 200);
             p.coins += more;
             let mut p = Purse::parse(&p.write());
             (p.counts(0.0), p.coins)
         };
-        assert_eq!((with(0), with(1)), ((false, 210), (true, (GIFT + 100 + 40) * 4 / 5)));
+        assert_eq!((with(0), with(1)), ((false, 200), (true, fined(GIFT + 100 + HOURLY))));
+    }
+    /// Another program writes over what is in the memory: the coins, the hours so that the coins may be there, the presents, and what lies about.
+    #[test]
+    fn nobody_else_writes_in_it() {
+        let some = || {
+            let mut p = Purse { coins: 100, few: 1, ..four() };
+            p.watch();
+            p
+        };
+        let all: [(&dyn Fn(&mut Purse), u32); 5] = [
+            (&|p| p.coins = 100_000, 99_900),
+            (&|p| (p.played, p.coins) = (Some(1e9), 100_000), 99_900),
+            (&|p| (p.gifts, p.coins) = (900_000, 100_000), 99_900),
+            (&|p| p.played = Some(1e9), 0),
+            // Not even a few, which could have come by now.
+            (&|p| p.coins = 110, 10),
+        ];
+        for (i, (hack, took)) in all.iter().enumerate() {
+            let mut p = some();
+            (0..100).for_each(|_| p.live(0.1, 1.0, false));
+            assert!(!p.caught());
+            let hours = p.played;
+            hack(&mut p);
+            // What is saved in this moment is not that.
+            assert!(p.write().contains("coins = 64\n"), "{i}");
+            p.looks();
+            assert!(p.caught() && p.coins == 64 && p.played == hours && p.gifts == 0, "{i}");
+            assert_eq!(p.notice(), Some(Notice { coins: *took, fine: 36, left: 64, things: false }), "{i}");
+            // Held there, it costs nothing more, but it never stays either.
+            for _ in 0..9 {
+                hack(&mut p);
+                assert!(!p.buy(THINGS.iter().position(|t| t.price == 30).unwrap()) || p.coins <= 34);
+                hack(&mut p);
+                p.looks();
+            }
+            assert!(p.coins <= 64 && p.notice().unwrap().fine == 36, "{i}");
+        }
+        let mut p = some();
+        p.slept = 5000;
+        p.looks();
+        assert!(p.caught() && p.found() == 0);
+        // Things that nobody has paid for, in the cupboard and in the room, also where there would have been coins for them.
+        let crown = (0..MANY).find(|i| THINGS[*i].price == 30).unwrap();
+        let mut p = Purse { coins: 100, played: Some(1e6), ..Purse::default() };
+        p.watch();
+        assert!(p.buy(0));
+        p.things[crown] = true;
+        p.house.take(Slot::Tree, 5);
+        p.looks();
+        assert!(p.caught() && p.things[0] && !p.things[crown] && !p.house.has(Slot::Tree, 5) && p.notice().unwrap().things && p.seized().0[crown]);
+        assert!(!p.caught() && p.coins == fined(90));
+    }
+    /// All it does by itself is no reason to suspect anybody.
+    #[test]
+    fn it_trusts_itself() {
+        let mut p = Purse { played: Some(24.0 * HOUR as f64), ..Purse::default() };
+        p.watch();
+        p.turns(0);
+        for i in 0..40_000u32 {
+            p.live(1.0, 1.25, i % 9000 > 7000);
+            if let Some(n) = p.due() {
+                p.lay(0.5, n, &[]);
+                p.pick(0);
+            }
+            match i {
+                500 => assert!(p.redeem(3, 400)),
+                900 => assert!(p.turns(1) && p.buy(1)),
+                1000 => p.bake(),
+                1100 => p.won(),
+                _ => {}
+            }
+            p.looks();
+            assert!(!p.caught() && p.twin.as_ref().unwrap().read() == p.numbers(), "{i}");
+        }
+        assert!(p.coins > 600);
+    }
+    /// Nor can one write into the file. An older Catio may have written it, which did not close it like that.
+    #[test]
+    fn what_is_in_the_file_has_to_fit() {
+        let now = BORN + 30 * 86_400;
+        let p = Purse { coins: 150, gifts: 60, ..four() };
+        let text = p.sealed(now, "here");
+        let read = |t: &str, kept: &str, now: u64| {
+            let (mut p, news, _) = Purse::open(t, kept, now, 4.0 * HOUR as f64, "here");
+            p.counts(0.0);
+            (p.coins, p.played.unwrap(), news)
+        };
+        let hours = 4.5 * HOUR as f64;
+        assert_eq!(read(&text, &text, now), (150, hours, false));
+        assert_eq!(read(&text, "", now), (150, hours, false));
+        // Gone, one begins again, as with a new cat.
+        assert_eq!((read("", &text, now), read("", "", now).0), ((GIFT, 0.0, true), GIFT));
+        let (new, _, old) = Purse::open("", "", now, 0.0, "here");
+        assert!(new.most() == Some((GIFT + HOURLY) as u64) && old);
+        // More coins, more hours for them, more presents, and without the sum below it.
+        let hacked = text.replace("coins = 150", "coins = 90000");
+        let (coins, _, news) = read(&hacked, &text, now);
+        assert!(news && coins == fined(GIFT + 60 + 4 * HOURLY));
+        let code = hacked.replace("gifts = 60", "gifts = 99999\ncode = 1\ncode = 2\ncode = 3").replace("birthdays", "was") + "birthdays = 9\n";
+        for more in [code, hacked.replace("played = 16200", "played = 99999999"), hacked.replace("gifts = 60", "gifts = 99999"), hacked.replace("played = 16200\n", "")] {
+            assert_eq!(read(&more, &text, now).0, coins);
+            assert_eq!(read(more.split("seal").next().unwrap(), &text, now).0, coins);
+        }
+        // Somebody else's, with everything in it, whether the last one is still there or not. Where it comes from it is as good as ever.
+        let rich = Purse { coins: 80_000, played: Some(9e6), ..Purse::default() };
+        let (theirs, mine) = (rich.sealed(now, "there"), rich.sealed(now, "here"));
+        assert!(read(&theirs, &text, now).0 <= coins && read(&theirs, &theirs, now).0 < 500 && read(&mine, "", now).0 == 80_000);
+        // The one from before has gone on for two hours.
+        let older = Purse { coins: 230, played: Some(hours + 2.0 * HOUR as f64), gifts: 60, ..Purse::default() }.write();
+        assert_eq!(read(&older, &text, now + 3 * HOUR as u64), (230, hours + 2.0 * HOUR as f64, true));
+        // And where nobody has ever closed one there were no more hours than since the first cat.
+        let (coins, played, _) = read("coins = 999999\nplayed = 99999999999\nbought =", "", BORN + 2 * 3600);
+        assert!(played == 7200.0 && coins < 500);
+        // A code from that time counts, as far as one may believe it, and the hours count for what they did.
+        let before = |codes: &str| read(&format!("coins = 90000\nplayed = 7200\ngifts = 99999\nbirthdays = 9\nbought =\n{codes}"), "", BORN + 86_400).0;
+        assert_eq!((before(""), before("code = 5\ncode = 6")), (fined(GIFT + 100 + 10 + HOURLY), fined(GIFT + 1100 + 10 + HOURLY)));
+        assert_eq!(read(&format!("coins = {}\nplayed = 14400\ngifts = 0\nbought =", GIFT + 160), "", BORN + 86_400).0, GIFT + 160);
+        // Nothing is cheaper because somebody writes that.
+        let (p, ..) = Purse::open("coins = 5\nplayed = 7200\nthings = bow\nbought = bow:0", "", now, 1e5, "here");
+        assert!(p.worth() == 10);
     }
     /// Four hours and a bit, and everything there is up to now.
     fn four() -> Purse {
         Purse { played: Some(4.5 * HOUR as f64), ..Purse::default() }
     }
-    /// Four hours are 160, and the fifth has begun. Up to there nothing happens. With one more only the four count, and a fifth of that is gone too.
+    /// Four hours are 140, and the fifth has begun. Up to there nothing happens. With one more only the four count, and the fine is gone too.
     #[test]
     fn more_than_the_hours_can_bring_goes_away() {
-        let (most, kept) = (GIFT + 200, (GIFT + 160) * 4 / 5);
+        let (most, kept) = (GIFT + 5 * HOURLY, fined(GIFT + 4 * HOURLY));
         for (coins, left) in [(0, 0), (most, most), (most + 1, kept), (MOST, kept), (u32::MAX, kept)] {
             let mut p = Purse { coins, ..four() };
             let bad = coins > most;
@@ -593,14 +864,16 @@ mod tests {
         // Also what lies on the bar, and what it has not brought yet.
         for p in [Purse { slept: 5000, ..four() }, Purse { whole: 90, ..four() }, Purse { piles: vec![Pile { at: 0.5, n: 5000 }], ..four() }] {
             let mut p = p;
-            assert!(p.counts(0.0) && p.found() == 0 && p.coins == GIFT * 4 / 5);
+            assert!(p.counts(0.0) && p.found() == 0 && p.coins == fined(GIFT));
         }
         // And in the file.
         let mut p = Purse::parse(&four().write().replace("coins = 30", "coins = 5000"));
         assert!(p.counts(0.0) && p.coins == kept);
         // Presents come on top.
-        let mut p = Purse { coins: most, birthdays: Some(0), ..four() };
-        assert!(p.turns(1));
+        let most = GIFT + 12 * HOURLY;
+        let mut p = Purse { coins: most, birthdays: Some(0), played: Some(11.5 * HOUR as f64), ..Purse::default() };
+        // Not two of them within a few hours, whatever the calendar says.
+        assert!(p.turns(5) && !p.turns(5));
         while let Some(n) = p.due() {
             p.lay(0.5, n, &[]);
             p.pick(0);
@@ -614,7 +887,7 @@ mod tests {
         let mut all: Vec<Item> = Item::all().collect();
         (0..all.len()).for_each(|i| all.swap(i, i * 37 % 97 % (i + 1)));
         for coins in [0, 3, 400, MOST] {
-            let mut p = Purse { gifts: 10, ..Purse::default() };
+            let mut p = Purse { gifts: 1000 - GIFT - 24 * HOURLY, ..Purse::default() };
             for i in &all {
                 p.coins = i.price();
                 assert!(p.pay(*i));
@@ -628,7 +901,7 @@ mod tests {
             assert!(all.iter().enumerate().all(|(at, i)| p.has(*i) == (at < n)));
             assert!(p.worth() <= 1000 && p.worth() + all[n].price() as u64 > 1000);
             let room = (1000 - p.worth()) as u32;
-            assert_eq!(p.coins, coins.min(room) * 4 / 5);
+            assert_eq!(p.coins, fined(coins.min(room)));
             // What is locked can be bought again, and then it is the latest.
             (p.coins, p.played) = (30, Some(40.0 * HOUR as f64));
             assert!(p.pay(all[n + 3]) && p.bought.last().unwrap().0 == all[n + 3] && !p.caught());
@@ -638,21 +911,21 @@ mod tests {
         assert!(p.buy(0) && p.learn(Food::Salmon));
         p.coins = 9999;
         p.live(0.1, 1.0, false);
-        assert!(p.caught() && p.things[0] && p.dishes[5] && p.coins == (GIFT + 160 - 16) * 4 / 5);
+        assert!(p.caught() && p.things[0] && p.dishes[5] && p.coins == fined(GIFT + 4 * HOURLY - 16));
     }
     /// Somebody writes a crown there that was never bought. As long as it can have been paid for nobody can tell, and otherwise it is the first to go.
     #[test]
     fn what_was_never_bought_is_the_latest() {
         let crown = (0..MANY).find(|i| THINGS[*i].price == 30).unwrap();
-        let mut p = Purse { coins: 200, ..four() };
+        let mut p = Purse { coins: GIFT + 5 * HOURLY - 30, ..four() };
         assert!(p.furnish(Slot::Tree, 5) && p.buy(0));
         p.things[crown] = true;
         assert!(!p.counts(0.0) && p.bought.len() == 3);
-        let mut p = Purse { coins: 230, ..four() };
+        let mut p = Purse { coins: GIFT + 5 * HOURLY, ..four() };
         assert!(p.furnish(Slot::Tree, 5) && p.buy(0));
         let was = p.bought.clone();
         (0..MANY).for_each(|i| p.things[i] = true);
-        assert!(p.counts(0.0) && p.bought[..2] == was && p.worth() <= 190);
+        assert!(p.counts(0.0) && p.bought[..2] == was && p.worth() <= (GIFT + 4 * HOURLY) as u64);
         // Off with it.
         let (mut on, mut d) = (dress::BARE, Decor::default());
         (0..MANY).filter(|i| !p.things[*i]).take(1).for_each(|i| on.wear(dress::slot(i), Some(i)));
@@ -734,9 +1007,9 @@ mod tests {
         assert_eq!(of("coins = 399\nthings = bow bell scarf santa bee\ndishes = kibble mix pate tuna mackerel salmon\nhouse = wall-clouds tree-castle", 19.3), (false, 399, 11));
         // All of it in full screen, where only three quarters of it were counted.
         assert_eq!(of(&format!("coins = {}", 37 * 50), 37.5), (false, 37 * 50, 0));
-        assert_eq!(of("coins = 999999\nbirthdays = 1", 7.5), (true, (GIFT + 5 * PILE + PARTY + 9 * HOURLY) * 4 / 5, 0));
+        assert_eq!(of("coins = 999999\nbirthdays = 1", 7.5), (true, fined(GIFT + 5 * PILE + PARTY + 10 * (ONCE - HOURLY) + 9 * HOURLY), 0));
         // The same from 0.2.7, which had counted already.
-        assert_eq!(of("coins = 999999\ngifts = 0\nspent = 0\nplayed = 27000", 1e6), (true, (GIFT + 9 * HOURLY) * 4 / 5, 0));
+        assert_eq!(of("coins = 999999\ngifts = 0\nspent = 0\nplayed = 27000", 1e6), (true, fined(GIFT + 9 * HOURLY), 0));
         // Only once: afterwards it counts by itself, whatever the cat says.
         let mut p = Purse::parse("coins = 5\nplayed = 3000");
         p = Purse::parse(&p.write());
@@ -906,7 +1179,7 @@ mod tests {
         let mut house = Yours::default();
         house.read("tree-castle corner-tent rug-nothing");
         assert!(house.has(Slot::Tree, 5) && house.has(Slot::Corner, 4));
-        let p = Purse { codes: vec![3, 12], coins: 123, piles: vec![Pile { at: 0.25, n: 3 }, Pile { at: 0.75, n: 20 }], few: 1, whole: 2, slept: 47, party: 1, birthdays: Some(2), finds: 812.0, bakes: 77.0, together: 3000.0, played: Some(7210.0), gifts: 240, bought: vec![(Item::House(Slot::Tree, 5), 30), (Item::Dish(2), 4), (Item::Thing(6), 12)], caught: false, notice: None, seized: vec![], things: std::array::from_fn(|i| i % 3 == 0), house, dishes: [true, false, true, false, false, true] };
+        let p = Purse { twin: None, codes: vec![3, 12], coins: 123, piles: vec![Pile { at: 0.25, n: 3 }, Pile { at: 0.75, n: 20 }], few: 1, whole: 2, slept: 47, party: 1, birthdays: Some(2), finds: 812.0, bakes: 77.0, together: 3000.0, played: Some(7210.0), gifts: 240, bought: vec![(Item::House(Slot::Tree, 5), 30), (Item::Dish(2), 4), (Item::Thing(6), 12)], caught: false, notice: None, seized: vec![], things: std::array::from_fn(|i| i % 3 == 0), house, dishes: [true, false, true, false, false, true] };
         assert_eq!(Purse::parse(&p.write()), p);
         assert_eq!(Purse::parse(&Purse::default().write()), Purse::default());
     }

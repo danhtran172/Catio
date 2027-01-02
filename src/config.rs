@@ -2,9 +2,10 @@
 use crate::breed;
 use crate::decor::Decor;
 use crate::dress::{Outfit, BARE};
-use crate::life::Mood;
+use crate::figure::Figure;
 use crate::mind::Mind;
-use crate::purse::Purse;
+use crate::purse::{self, Purse};
+use crate::sys;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -21,7 +22,8 @@ pub struct Config {
     /// Which of its coats.
     pub coat: usize,
     pub right: bool,
-    pub mood: Mood,
+    /// What it is built like.
+    pub figure: Figure,
     /// A cushion in its corner while it is near.
     pub nest: bool,
     /// You look after it. If not, it only lives here: nothing changes for it, and there is no food, no clothes and no coins.
@@ -45,7 +47,7 @@ impl Default for Config {
             breed: 0,
             coat: 0,
             right: true,
-            mood: Mood::Normal,
+            figure: Figure::Free,
             nest: true,
             care: true,
             lang: Lang::Vi,
@@ -78,8 +80,6 @@ pub fn dir() -> PathBuf {
     if testing() { home.join("test") } else { home }
 }
 
-const MOODS: [(&str, Mood); 3] = [("calm", Mood::Calm), ("normal", Mood::Normal), ("lively", Mood::Lively)];
-
 impl Config {
     pub fn parse(text: &str) -> Config {
         let mut c = Config::default();
@@ -90,7 +90,7 @@ impl Config {
                 "breed" => who.0 = v,
                 "coat" => who.1 = v,
                 "corner" => c.right = v != "left",
-                "mood" => c.mood = MOODS.iter().find(|m| m.0 == v).map_or(c.mood, |m| m.1),
+                "figure" => c.figure = Figure::of(v).unwrap_or_default(),
                 "cushion" => c.nest = v != "no",
                 "care" => c.care = v != "no",
                 "language" => c.lang = if v == "en" { Lang::En } else { Lang::Vi },
@@ -116,12 +116,12 @@ impl Config {
     pub fn write(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
         format!(
-            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nmood = {}\ncushion = {}\ncare = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n{}",
+            "name = {}\nbreed = {}\ncoat = {}\ncorner = {}\nfigure = {}\ncushion = {}\ncare = {}\nlanguage = {}\nmet = {}\ncolours = {}\nwears = {}\n{}",
             self.name,
             breed::BREEDS[self.breed].id,
             breed::of(self.who()).id,
             if self.right { "right" } else { "left" },
-            MOODS.iter().find(|m| m.1 == self.mood).map_or("normal", |m| m.0),
+            self.figure.id(),
             yes(self.nest),
             yes(self.care),
             if self.lang == Lang::Vi { "vi" } else { "en" },
@@ -162,17 +162,34 @@ pub fn keep_mind(m: &Mind) {
 pub fn care() -> String {
     std::fs::read_to_string(dir().join("care.txt")).unwrap_or_default()
 }
+const KEPT: windows::core::PCWSTR = windows::core::w!("purse");
+/// The folder everybody has, and no trial.
+fn at_home() -> bool {
+    let usual = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Catio"));
+    !cfg!(test) && !testing() && usual.is_some_and(|p| p == dir())
+}
+/// This computer and this folder: a purse from anywhere else is somebody else's.
+fn here() -> String {
+    format!("{} {}", sys::machine(), dir().display()).to_lowercase()
+}
+
 /// The coins and what you bought are yours, whichever cat you have. `on` is what this one wears, `d` what stands in the room, and so many seconds it has been with you.
 /// However that came there, nobody takes it away again, as long as all of it together can be: see `Purse::caught`.
 pub fn purse(on: &Outfit, d: &Decor, with_you: f64) -> Purse {
-    let mut p = Purse::parse(&std::fs::read_to_string(dir().join("purse.txt")).unwrap_or_default());
-    if p.keeps(on) | p.stands(d) | p.counts(with_you) {
+    let file = |name: &str| std::fs::read_to_string(dir().join(name)).unwrap_or_default();
+    let kept = if at_home() { sys::kept(KEPT) } else { file("purse-kept.txt") };
+    let (mut p, news, old) = Purse::open(&file("purse.txt"), &kept, now(), with_you, &here());
+    if (old && p.keeps(on) | p.stands(d)) | p.counts(with_you.min(now().saturating_sub(purse::BORN) as f64)) | news {
         keep_purse(&p);
     }
+    p.watch();
     p
 }
 pub fn keep_purse(p: &Purse) {
-    put("purse", &p.write());
+    let text = p.sealed(now(), &here());
+    put("purse", &text);
+    // Once more where nobody comes across it.
+    if at_home() { sys::keep(KEPT, &text) } else { put("purse-kept", &text) }
 }
 pub fn keep_care(text: &str) {
     put("care", text);
@@ -226,7 +243,7 @@ mod tests {
             breed: 4,
             coat: 2,
             right: false,
-            mood: Mood::Lively,
+            figure: Figure::Long,
             nest: false,
             care: false,
             lang: Lang::En,
@@ -242,7 +259,9 @@ mod tests {
     }
     #[test]
     fn nonsense_is_passed_over() {
-        assert_eq!(Config::parse("breed = dragon\n???\nmood=angry"), Config::default());
+        assert_eq!(Config::parse("breed = dragon\n???\nfigure=angry"), Config::default());
+        // From before it had a figure instead of a temper.
+        assert_eq!(Config::parse("mood = lively"), Config::default());
         // From before Vietnamese was the default, when it could follow Windows.
         assert_eq!(Config::parse("language = auto").lang, Lang::Vi);
         // From before there was only one size.

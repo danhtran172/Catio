@@ -17,12 +17,12 @@ use crate::goods::{self, Good};
 use crate::guide::Side;
 use crate::layer::Layer;
 use crate::life::{Dice, Fill};
-use crate::mind::Nature;
 use crate::pantry::{Food, Goes, Pantry};
 use crate::park;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
 use crate::pet::{self, Facts};
 use crate::pose::Act;
+use crate::figure::Figure;
 use crate::prefs::{self, Item, Prefs};
 use crate::purse;
 use crate::qte::{Prize, Qte};
@@ -58,6 +58,8 @@ pub enum Kind {
     /// The one you have chosen, from all sides. Only from here on it is yours. `true`: it is your first one, and you say how old it is to be.
     /// Later on it is the cat you have, in another dress.
     Meet(bool),
+    /// What it is built like, from the settings, too: yours in every figure there is.
+    Figures,
     /// What it can wear: first the parts of it one can dress.
     Dress,
     /// And everything there is for one of them, yours or still to be bought: which part, and how far one has scrolled down.
@@ -119,6 +121,8 @@ pub enum Pick {
     Breed(usize),
     /// One of the coats of the breed.
     Coat(usize),
+    /// One of its figures. It has it at once, and the card stays, to try another one.
+    Figure(Figure),
     /// The cat on its turntable, a kitten or grown up, and yes, this one.
     Turn,
     Raise(bool),
@@ -133,9 +137,11 @@ pub struct Now<'a> {
     pub vi: bool,
     pub name: &'a str,
     pub who: Who,
-    /// How fat it is, and how shaggy. See `cat::Look`.
+    /// How fat it looks, and how shaggy. See `cat::Look`.
     pub shape: f32,
     pub mop: f32,
+    /// The same if nobody has chosen its figure.
+    pub weighs: f32,
     /// How full it is and how much it has drunk, where 1 is enough, and how agile it is. And how many minutes the first two last.
     pub needs: [f32; 3],
     /// How fat it is without a full belly.
@@ -144,7 +150,6 @@ pub struct Now<'a> {
     pub points: f32,
     pub level: Level,
     pub days: u32,
-    pub nature: Nature,
     pub diary: &'a Diary,
     /// It has asked for food, or for water, and still waits.
     pub wants: [bool; 2],
@@ -277,7 +282,7 @@ fn size(kind: Kind) -> (f32, f32) {
         Kind::Album(..) => pet::ALBUM,
         Kind::Settings => (WIDE, HEAD + WHO + prefs::high() + 12.0),
         // Both are as large, so that nothing jumps.
-        Kind::Breeds | Kind::Coats | Kind::Meet(_) => (32.0 + KINDS as f32 * CAT.0, HEAD + 2.0 * CAT.1 + 14.0),
+        Kind::Breeds | Kind::Coats | Kind::Meet(_) | Kind::Figures => (32.0 + KINDS as f32 * CAT.0, HEAD + 2.0 * CAT.1 + 14.0),
         Kind::Fridge => (24.0 + 3.0 * CELL.0, HEAD + 2.0 * CELL.1 + TAP + 12.0),
         Kind::Soft => (24.0 + 3.0 * CELL.0, HEAD + CELL.1 + TAP + LATER + 12.0),
         Kind::Stove => (24.0 + 3.0 * CELL.0, HEAD + 2.0 * CELL.1 + 10.0),
@@ -435,6 +440,7 @@ fn spots(kind: Kind, care: bool) -> Vec<(Box2, Pick)> {
         Kind::Breeds => cats(BREEDS.len(), KINDS, Pick::Breed).chain([(BACK, Pick::Back), close]).collect(),
         // Every breed has as many places, and those without a coat are empty.
         Kind::Coats => cats(2 * FUR, FUR, Pick::Coat).chain([(BACK, Pick::Breeds), close]).collect(),
+        Kind::Figures => cats(Figure::ALL.len(), FUR, |i| Pick::Figure(Figure::ALL[i])).chain([(BACK, Pick::Back), close]).collect(),
         Kind::Meet(new) => {
             let r = beside();
             let ages = [(half(0), Pick::Raise(true)), (half(1), Pick::Raise(false))];
@@ -469,7 +475,7 @@ fn all_spots(kind: Kind, care: bool, folds: bool, bunny: bool) -> Vec<(Box2, Pic
 }
 /// The cats to choose from, on every side of them.
 fn picks(kind: Kind) -> bool {
-    matches!(kind, Kind::Breeds | Kind::Coats | Kind::Meet(_))
+    matches!(kind, Kind::Breeds | Kind::Coats | Kind::Meet(_) | Kind::Figures)
 }
 /// In the middle of the screen, above the bar.
 fn amid(w: &World, size: (f32, f32)) -> (f32, f32) {
@@ -523,6 +529,8 @@ struct View {
     kid: bool,
     months: u32,
     shape: f32,
+    weighs: f32,
+    figure: Figure,
     mop: f32,
     young: f32,
     asleep: bool,
@@ -594,6 +602,8 @@ fn view(kind: Kind, now: &Now, over: Option<usize>, focus: Option<usize>, dark: 
         kid: false,
         months: now.diary.months as u32,
         shape: fine(now.shape),
+        weighs: fine(now.weighs),
+        figure: now.cfg.figure,
         mop: fine(now.mop),
         young: now.diary.young(),
         asleep,
@@ -763,11 +773,11 @@ impl Card {
     }
     /// The settings, whichever side of them.
     pub fn is_prefs(&self) -> bool {
-        self.open && matches!(self.kind, Kind::Settings | Kind::Breeds | Kind::Coats | Kind::Meet(_))
+        self.open && (self.kind == Kind::Settings || picks(self.kind))
     }
     /// The pointer is on one of the cats to choose from.
     fn lively(&self) -> bool {
-        matches!(self.kind, Kind::Breeds | Kind::Coats) && self.over().is_some_and(|i| matches!(self.spots()[i].1, Pick::Breed(_) | Pick::Coat(_)))
+        picks(self.kind) && self.over().is_some_and(|i| matches!(self.spots()[i].1, Pick::Breed(_) | Pick::Coat(_) | Pick::Figure(_)))
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -810,7 +820,7 @@ impl Card {
     pub fn just_was(&self, kind: Kind) -> bool {
         // All sides of the card of the cat, of the wardrobe, or of the settings, are one card to whoever asks for it.
         self.closed.is_some_and(|c| {
-            (c.0 == kind || matches!((kind, c.0), (Kind::Care, Kind::Info) | (Kind::Care | Kind::Info, Kind::Album(..)) | (Kind::Dress, Kind::Rack(..)) | (Kind::Settings, Kind::Breeds | Kind::Coats | Kind::Meet(_)))) && c.1.elapsed().as_millis() < 350
+            (c.0 == kind || matches!((kind, c.0), (Kind::Care, Kind::Info) | (Kind::Care | Kind::Info, Kind::Album(..)) | (Kind::Dress, Kind::Rack(..)) | (Kind::Settings, Kind::Breeds | Kind::Coats | Kind::Meet(_) | Kind::Figures))) && c.1.elapsed().as_millis() < 350
         })
     }
     pub fn open(&mut self, kind: Kind, w: &World, by: Area) {
@@ -824,7 +834,7 @@ impl Card {
     }
     /// Nobody has chosen a cat yet, so it stays until you put it away yourself.
     fn folds(&self) -> bool {
-        self.stays && matches!(self.kind, Kind::Settings | Kind::Breeds | Kind::Coats | Kind::Meet(_))
+        self.stays && (self.kind == Kind::Settings || picks(self.kind))
     }
     fn spots(&self) -> Vec<(Box2, Pick)> {
         all_spots(self.kind, self.care, self.folds(), self.bunny)
@@ -1164,7 +1174,12 @@ impl Card {
                 return None;
             }
             Pick::Back => {
-                self.flip(Kind::Settings, self.focus.map(|_| 0));
+                // Where the way to it was.
+                self.flip(Kind::Settings, self.focus.map(|_| (self.kind == Kind::Figures) as usize));
+                return None;
+            }
+            Pick::Set(Item::Figure) => {
+                self.flip(Kind::Figures, self.focus.map(|_| now.cfg.figure as usize));
                 return None;
             }
             // Now the coat. Until you say yes the one you have stays as it is.
@@ -1265,10 +1280,11 @@ impl Card {
                 self.parts();
                 return None;
             }
-            if matches!(self.kind, Kind::Breeds | Kind::Coats | Kind::Meet(_)) {
+            if picks(self.kind) {
                 let (to, at) = match self.kind {
                     Kind::Meet(_) => (Kind::Coats, now.who.1),
                     Kind::Coats => (Kind::Breeds, now.who.0),
+                    Kind::Figures => (Kind::Settings, 1),
                     _ => (Kind::Settings, 0),
                 };
                 self.flip(to, self.focus.map(|_| at));
@@ -1531,7 +1547,7 @@ impl Card {
         let plain = Config { care: false, ..clad.clone() };
         let old = (0..9).map(|y| (if y == 0 { 1 } else { y * 12 }, 1.6, [Act::Wave, Act::Sleep, Act::Stretch, Act::Beg][y as usize % 4]));
         let photos = old.chain([(108, 2.0, Act::Sit), (120, 2.6, Act::Loaf), (132, 3.4, Act::Belly), (144, 3.0, Act::Sphinx)]);
-        let photos: Vec<_> = photos.map(|(month, shape, act)| crate::diary::Photo { month, shape, mop: 0.0, act, wear: if month == 144 { worn } else { dress::BARE } }).collect();
+        let photos: Vec<_> = photos.map(|(month, shape, act)| crate::diary::Photo { month, shape, mop: 0.0, act, wear: if month == 144 { worn } else { dress::BARE }, figure: if month == 120 { Figure::Long } else { Figure::Free } }).collect();
         let mut diary = Diary::default();
         (diary.with_you, diary.months, diary.ate, diary.ran, diary.photos) = (123000.0, 15.3, 2.5, 760.0, photos);
         diary.read("shape was", "2.5");
@@ -1545,13 +1561,13 @@ impl Card {
                 name: if new { "" } else { "Mướp" },
                 who: if dark { (2, 0) } else { (0, 1) },
                 shape: if dark { 3.0 } else { 2.0 },
+                weighs: if dark { 3.0 } else { 2.0 },
                 mop: if name.ends_with("asks") { 0.6 } else { 0.0 },
                 needs: if dark { [0.31, 0.12, 0.2] } else { [0.72, 0.55, 0.64] },
                 fat: if dark { 3.0 } else { 2.0 },
                 points: if new { 20.0 } else { 47.0 },
                 level: if new { Level::Used } else { Level::Trusts },
                 days: if new { 1 } else { 12 },
-                nature: Nature { lazy: 0.6, playful: -0.1, fond: 0.4, nosy: 0.2 },
                 diary: if name.contains("kitten") { &kitten } else if new { &young } else { &diary },
                 wants: if name.ends_with("asks") { [true; 2] } else { [kind == Kind::Care && !dark, dark] },
                 cfg: if name.contains("opened") { &open } else if name.contains("plain") { &plain } else if name.contains("dress") && !new || kind == Kind::Info && !new { &clad } else { &cfg },
@@ -1660,7 +1676,8 @@ impl Card {
             shot(&format!("{name}-dark"), Kind::Settings, &few, None, None, true, false, None)?;
         }
         shot("breeds-opened", Kind::Breeds, &few, None, None, false, true, None)?;
-        for (kind, name) in [(Kind::Breeds, "breeds"), (Kind::Coats, "coats")] {
+        shot("figures-kitten", Kind::Figures, &few, None, None, false, true, None)?;
+        for (kind, name) in [(Kind::Breeds, "breeds"), (Kind::Coats, "coats"), (Kind::Figures, "figures")] {
             shot(name, kind, &few, Some(3), None, false, true, None)?;
             shot(&format!("{name}-dark"), kind, &few, None, Some(1), true, false, None)?;
         }
@@ -1727,6 +1744,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         Kind::Settings => t("Settings", "Cài đặt"),
         Kind::Breeds => t("Choose a breed", "Chọn giống mèo"),
         Kind::Coats => t("Choose a coat", "Chọn màu lông"),
+        Kind::Figures => t("Choose a figure", "Chọn dáng mèo"),
         Kind::Meet(true) => t("This one?", "Chọn bé này nhé?"),
         Kind::Meet(false) => t("This look?", "Đổi sang dáng này nhé?"),
         Kind::Dress => t("Clothes", "Trang phục"),
@@ -1735,7 +1753,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
     let from = match v.kind {
         Kind::Dress => STAGE + 22.0,
         Kind::Rack(..) => SHELF + 36.0,
-        Kind::Album(..) | Kind::Breeds | Kind::Coats | Kind::Meet(_) => 44.0,
+        Kind::Album(..) | Kind::Breeds | Kind::Coats | Kind::Meet(_) | Kind::Figures => 44.0,
         _ => 20.0,
     };
     pen.text(title, bx(RIM + from, RIM + 9.0, wide - 80.0, 28.0), FONT, 14.0, 650, Align::Left, ink(c.text));
@@ -1773,7 +1791,7 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
         p.paint(pen, c, RIM + 12.0, RIM + HEAD + WHO, WIDE - 24.0, at, &v.slip, v.vi);
     }
     if let Some(p) = play {
-        arcade::paint(pen, c, p.q, field(), p.ready, p.over, p.t, Fan { who: v.who, shape: v.shape, mop: v.mop, young: v.young, wear: v.wear }, v.dark, v.vi);
+        arcade::paint(pen, c, p.q, field(), p.ready, p.over, p.t, Fan { who: v.who, shape: v.shape, figure: v.figure, mop: v.mop, young: v.young, wear: v.wear }, v.dark, v.vi);
         arcade::press(pen, p.q, arcade::button(field()), looked == Some(0), p.down, v.vi);
     }
     if v.kind == Kind::Stove && v.note.is_empty() && v.dishes.contains(&false) {
@@ -1865,13 +1883,14 @@ fn paint(pen: &Pen, v: &View, play: Option<&Play>) {
                 pen.at(x, r.y + r.h / 2.0, 0.8, |pen| glyphs::paint(pen, glyph, 0.0, 0.0, paint, back));
             }
             Pick::Breeds if v.kind == Kind::Settings => who(pen, c, v, r, on),
-            Pick::Breed(i) => cat_of(pen, c, v, r, &BREEDS[i].plain, t(BREEDS[i].en, BREEDS[i].vi), (i == v.mine.0, on)),
+            Pick::Breed(i) => cat_of(pen, c, v, r, &BREEDS[i].plain, t(BREEDS[i].en, BREEDS[i].vi), None, (i == v.mine.0, on)),
+            Pick::Figure(f) => cat_of(pen, c, v, r, of(v.who), f.name(v.vi), Some(f), (f == v.figure, on)),
             Pick::Coat(i) => {
                 if let Some(f) = BREEDS[v.who.0].coats.get(i) {
-                    cat_of(pen, c, v, r, f, t(f.en, f.vi), ((v.who.0, i) == v.mine, on));
+                    cat_of(pen, c, v, r, f, t(f.en, f.vi), None, ((v.who.0, i) == v.mine, on));
                 }
             }
-            Pick::Leaf(_) | Pick::Info | Pick::Back | Pick::Breeds if matches!(v.kind, Kind::Album(..) | Kind::Breeds | Kind::Coats | Kind::Meet(_)) => {
+            Pick::Leaf(_) | Pick::Info | Pick::Back | Pick::Breeds if matches!(v.kind, Kind::Album(..)) || picks(v.kind) => {
                 if on {
                     pen.round_box(r, 14.0, ink(c.track));
                 }
@@ -1957,7 +1976,7 @@ fn who(pen: &Pen, c: &Colours, v: &View, r: Box2, on: bool) {
         pen.haze(r.x + 30.0, r.y + 24.0, 25.0, 22.0, Ink(0xd8c4ae, 0.3));
     }
     pen.at(r.x + 30.0, r.bottom() - 6.0, 0.42, |pen| {
-        cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: true })
+        cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young).built(v.figure), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: v.shape, mop: 0.0, wear: dress::BARE, keep: true })
     });
     let (breed, coat) = (&BREEDS[v.who.0], of(v.who));
     let wide = r.w - 60.0 - 100.0;
@@ -1972,7 +1991,9 @@ fn who(pen: &Pen, c: &Colours, v: &View, r: Box2, on: bool) {
     pen.text("\u{E76C}", bx(r.right() - 30.0, r.y, 20.0, r.h), ICONS, 11.0, 400, Align::Center, ink(c.dim));
 }
 /// One cat to choose, with its name below it. All breeds are the same grey: what counts there is the shape.
-fn cat_of(pen: &Pen, c: &Colours, v: &View, r: Box2, f: &'static Fur, name: &str, (mine, over): (bool, bool)) {
+/// In a `figure` it is yours, as old as it is, and stands, so that one sees its legs and its back.
+#[allow(clippy::too_many_arguments)]
+fn cat_of(pen: &Pen, c: &Colours, v: &View, r: Box2, f: &'static Fur, name: &str, figure: Option<Figure>, (mine, over): (bool, bool)) {
     let (x, y) = (r.x + r.w / 2.0, r.y + 68.0);
     // Whoever is looked at moves.
     let waves = over && v.t > 0.0;
@@ -1986,8 +2007,15 @@ fn cat_of(pen: &Pen, c: &Colours, v: &View, r: Box2, f: &'static Fur, name: &str
         pen.oval(x, y, 30.0, 7.5, ink(YARN));
     }
     let shadow = if mine { 0.4 } else { 0.8 };
-    pen.at(x + 2.0, y, 0.64, |pen| {
-        cat::paint(pen, &Look { breed: f, pose: f.pose(if waves { Act::Wave } else { Act::Sit }, t, 0.0), t, face: 1.0, spin: 0.0, shadow, behind: false, shape: 2.0, mop: 0.0, wear: dress::BARE, keep: !waves })
+    let (pose, shape, k) = match figure {
+        Some(built) => {
+            let pose = if waves { f.pose(Act::Walk, t, t * 1.3) } else { f.pose(Act::Stand, 0.0, 0.0) };
+            (pose.aged(v.young).built(built), built.fat().unwrap_or(v.weighs), (0.64 + 0.5 * v.young) * tall(v.young))
+        }
+        None => (f.pose(if waves { Act::Wave } else { Act::Sit }, t, 0.0), 2.0, 0.64),
+    };
+    pen.at(x + 2.0, y, k, |pen| {
+        cat::paint(pen, &Look { breed: f, pose, t, face: 1.0, spin: 0.0, shadow, behind: false, shape, mop: 0.0, wear: dress::BARE, keep: !waves })
     });
     pen.text(name, bx(r.x + 1.0, y + 9.0, r.w - 2.0, 26.0), FONT, 11.0, if mine { 650 } else { 400 }, Align::Below, ink(if mine || over { c.text } else { c.dim }));
 }
@@ -1997,10 +2025,10 @@ fn meet(pen: &Pen, c: &Colours, v: &View, at: Option<Pick>) {
     let (f, breed) = (of(v.who), &BREEDS[v.who.0]);
     let new = v.kind == Kind::Meet(true);
     // Yours keeps its age, its belly and its clothes.
-    let (shape, wear) = if new { (2.0, dress::BARE) } else { (v.shape, v.worn) };
+    let (shape, figure, wear) = if new { (2.0, Figure::Free, dress::BARE) } else { (v.shape, v.figure, v.worn) };
     let aged = |kid: bool| if new && !kid { 0.0 } else { v.young };
     let look = |f: &'static Fur, young: f32, spin: f32, keep: bool| {
-        (Look { breed: f, pose: f.pose(Act::Sit, 0.0, 0.0).aged(young), t: 0.0, face: 1.0, spin, shadow: 0.8, behind: false, shape, mop: 0.0, wear, keep }, tall(young))
+        (Look { breed: f, pose: f.pose(Act::Sit, 0.0, 0.0).aged(young).built(figure), t: 0.0, face: 1.0, spin, shadow: 0.8, behind: false, shape, mop: 0.0, wear, keep }, tall(young))
     };
     let stage = turntable();
     let [wall, moon, floor] = if v.dark { [0x3f6660, 0x55807a, 0x2f4e4a] } else { [0x7fb3a8, 0xa3cbc2, 0x5f978c] };
@@ -2093,7 +2121,7 @@ fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
     let at = looked.map(|i| all[i].1);
     if let Some(f) = &v.facts {
         let bright = if v.dark { YARN } else { 0xc07a10 };
-        pen.at(RIM, RIM, 1.0, |pen| pet::paint(pen, c, f, v.who, (v.shape, v.mop, v.young, v.spin), v.wear, v.dark, bright));
+        pen.at(RIM, RIM, 1.0, |pen| pet::paint(pen, c, f, v.who, (v.shape, v.mop, v.young, v.spin), v.figure, v.wear, v.dark, bright));
     } else {
         let ground = RIM + TOP - 5.0;
         if v.dark {
@@ -2101,7 +2129,7 @@ fn head(pen: &Pen, c: &Colours, v: &View, looked: Option<usize>) {
             pen.haze(RIM + 36.0, RIM + 32.0, 30.0, 27.0, Ink(0xd8c4ae, 0.3));
         }
         pen.at(RIM + 36.0, ground, 0.54, |pen| {
-            cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear: v.wear, keep: true })
+            cat::paint(pen, &Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young).built(v.figure), t: 0.0, face: 1.0, spin: 0.0, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear: v.wear, keep: true })
         });
     }
     // Without a name it is what it is, and on the other side you can give it one.
@@ -2194,7 +2222,7 @@ fn wardrobe(pen: &Pen, c: &Colours, v: &View) {
     let look = |wear: Outfit| {
         // What it has on its back can only be seen from the side.
         let (face, spin) = wear.worn(2).map_or((0.0, 0.0), dress::turned);
-        Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear, keep: true }
+        Look { breed: of(v.who), pose: of(v.who).pose(Act::Sit, 0.0, 0.0).aged(v.young).built(v.figure), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: v.shape, mop: v.mop, wear, keep: true }
     };
     let cat = |pen: &Pen, x: f32, y: f32, k: f32, wear: Outfit| pen.at(x, y, k, |pen| cat::paint(pen, &look(wear)));
     // On a peg: the middle of it below its upper edge, and how large. What is worn on the neck is small, so one looks at it from nearer.
@@ -2437,7 +2465,8 @@ fn says(p: Pick, kind: Kind, now: &Now) -> Option<(String, String)> {
         Pick::Breeds if kind == Kind::Coats => of(t("Back to the breeds", "Quay lại chọn giống"), ""),
         Pick::Breeds => of(t("Another cat", "Đổi mèo"), ""),
         Pick::Turn if kind == Kind::Info => of(t("Pull it to turn it round", "Kéo để xoay mèo"), ""),
-        Pick::Breed(_) | Pick::Coat(_) | Pick::Turn | Pick::Raise(_) | Pick::Adopt => None,
+        Pick::Figure(Figure::Free) => of(Figure::Free.name(now.vi), t("Fat or thin, as it eats and plays", "Mập hay ốm tùy ăn và chơi")),
+        Pick::Breed(_) | Pick::Coat(_) | Pick::Figure(_) | Pick::Turn | Pick::Raise(_) | Pick::Adopt => None,
         Pick::Set(_) | Pick::Close => None,
     }
 }
@@ -2504,7 +2533,7 @@ mod tests {
 
     #[test]
     fn everything_has_its_place() {
-        for kind in [Kind::Care, Kind::Info, Kind::Album(0, 1), Kind::Album(1, 3), Kind::Fridge, Kind::Soft, Kind::Stove, Kind::Shut, Kind::Game, Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Dress, Kind::Rack(0, 0.0), Kind::Rack(1, 150.0), Kind::Rack(2, 3.0 * PEG.1)] {
+        for kind in [Kind::Care, Kind::Info, Kind::Album(0, 1), Kind::Album(1, 3), Kind::Fridge, Kind::Soft, Kind::Stove, Kind::Shut, Kind::Game, Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Figures, Kind::Dress, Kind::Rack(0, 0.0), Kind::Rack(1, 150.0), Kind::Rack(2, 3.0 * PEG.1)] {
             let (w, h) = size(kind);
             for (s, i) in [true, false].map(|care| spots(kind, care)).iter().flat_map(|s| (0..s.len()).map(move |i| (s, i))) {
                 // As far as it can be seen.
@@ -2551,13 +2580,13 @@ mod tests {
             name,
             who: (0, 0),
             shape: 2.0,
+            weighs: 2.0,
             mop: 0.0,
             needs: [0.9, 0.9, 0.0],
             fat: 2.0,
             points: 20.0,
             level: Level::Used,
             days: 1,
-            nature: Nature::default(),
             diary,
             wants: [false; 2],
             cfg,
@@ -2712,13 +2741,33 @@ mod tests {
         c.pick(at(&c, Pick::Breed(BREEDS.len() - 1)), &now);
         assert!(c.kind == Kind::Coats && c.choice.0 == BREEDS.len() - 1);
     }
+    /// The figures are cats to choose from, too. A click is enough, and one can go on looking.
+    #[test]
+    fn its_figure_is_chosen_from_pictures() {
+        let (p, g) = (Pantry::default(), Goes::default());
+        let now = now("", &p, &g);
+        let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
+        (c.open, c.kind) = (true, Kind::Settings);
+        let at = |c: &Card, p: Pick| c.spots().iter().position(|s| s.1 == p).unwrap();
+        assert_eq!((c.pick(at(&c, Pick::Set(Item::Figure)), &now), c.kind), (None, Kind::Figures));
+        assert!(c.is_prefs());
+        for f in Figure::ALL {
+            assert_eq!((c.pick(at(&c, Pick::Figure(f)), &now), c.kind), (Some(Pick::Figure(f)), Kind::Figures));
+        }
+        // And back to where the way to them is, with the button and with the key.
+        for key in [false, true] {
+            (c.kind, c.focus) = (Kind::Figures, Some(0));
+            assert_eq!(if key { c.key(VK_ESCAPE, &now) } else { c.pick(at(&c, Pick::Back), &now) }, None);
+            assert!(c.kind == Kind::Settings && c.spots()[c.focus.unwrap()].1 == Pick::Set(Item::Figure));
+        }
+    }
     /// Until somebody has chosen there is a button to fold it, on every side, in the place of none of the others. Escape does that, too, and never ends the program.
     #[test]
     fn the_first_choice_can_be_put_aside() {
         let (p, g) = (Pantry::default(), Goes::default());
         let now = now("", &p, &g);
         let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
-        for kind in [Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Meet(true), Kind::Meet(false)] {
+        for kind in [Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Figures, Kind::Meet(true), Kind::Meet(false)] {
             (c.open, c.kind, c.stays) = (true, kind, false);
             let was = c.spots();
             assert!(was.iter().all(|s| s.1 != Pick::Fold));
@@ -2813,7 +2862,7 @@ mod tests {
     fn the_album_has_its_own_card() {
         let (p, g) = (Pantry::default(), Goes::default());
         let mut diary = Diary::default();
-        diary.photos = (12..26).map(|month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: dress::BARE }).collect();
+        diary.photos = (12..26).map(|month| Photo { month, shape: 2.0, mop: 0.0, act: Act::Sit, wear: dress::BARE, figure: Figure::Free }).collect();
         let now = Now { diary: &diary, ..now("", &p, &g) };
         let mut c = Card::new(&Studio::new().unwrap(), w!("Static"), 3).unwrap();
         (c.open, c.kind) = (true, Kind::Info);
@@ -2840,7 +2889,7 @@ mod tests {
     }
     #[test]
     fn the_keys_get_everywhere_and_never_out() {
-        let kinds = [Kind::Care, Kind::Info, Kind::Album(1, 3), Kind::Fridge, Kind::Soft, Kind::Stove, Kind::Shut, Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Meet(true), Kind::Meet(false), Kind::Dress, Kind::Rack(1, 0.0), Kind::Rack(2, 3.0 * PEG.1)];
+        let kinds = [Kind::Care, Kind::Info, Kind::Album(1, 3), Kind::Fridge, Kind::Soft, Kind::Stove, Kind::Shut, Kind::Settings, Kind::Breeds, Kind::Coats, Kind::Figures, Kind::Meet(true), Kind::Meet(false), Kind::Dress, Kind::Rack(1, 0.0), Kind::Rack(2, 3.0 * PEG.1)];
         for (kind, care) in kinds.map(|k| (k, true)).into_iter().chain([(Kind::Care, false)]) {
             // How they go through what is not to be seen is another matter: see `all_of_it_can_be_scrolled_to`.
             let all: Vec<_> = spots(kind, care).into_iter().filter(|s| super::seen(s).is_some()).collect();

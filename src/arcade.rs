@@ -8,6 +8,7 @@ use crate::dress::Outfit;
 use crate::goods::{self, Good};
 use crate::life::Fill;
 use crate::pantry::Food;
+use crate::figure::Figure;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, P};
 use crate::pose::Act;
 use crate::qte::{Game, Hit, Item, Mood, Prize, Qte, What, BEST, FALLS, HOLDS, MARK, MISS, POPS, WARNS};
@@ -31,6 +32,7 @@ const DEEP: (f32, f32) = (132.0, 84.0);
 pub struct Fan {
     pub who: Who,
     pub shape: f32,
+    pub figure: Figure,
     pub mop: f32,
     pub young: f32,
     pub wear: Outfit,
@@ -449,7 +451,7 @@ fn result(pen: &Pen, c: &Colours, q: &Qte, r: Box2, over: f32, t: f32, fan: Fan,
     let paid = q.prize == Prize::Won;
     let act = if won > 0 || paid { Act::Cheer } else { Act::Sulk };
     pen.at(x, ground, 1.05, |pen| {
-        cat::paint(pen, &Look { breed: of(fan.who), pose: of(fan.who).pose(act, over, t).aged(fan.young), t, face: 0.0, spin: 0.0, shadow: 0.7, behind: false, shape: fan.shape, mop: fan.mop, wear: fan.wear, keep: false })
+        cat::paint(pen, &Look { breed: of(fan.who), pose: of(fan.who).pose(act, over, t).aged(fan.young).built(fan.figure), t, face: 0.0, spin: 0.0, shadow: 0.7, behind: false, shape: fan.shape, mop: fan.mop, wear: fan.wear, keep: false })
     });
     let x = r.x + r.w * 0.7;
     let y = r.y + r.h / 2.0;

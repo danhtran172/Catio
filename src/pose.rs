@@ -1,6 +1,7 @@
 //! The skeleton and what it does. A pose is a list of numbers, so one flows into the next, whatever the two are.
 //!
 //! A cat is about 100 units high. It stands on y = 0 and looks to the right; up is negative.
+use crate::figure::Figure;
 use std::f32::consts::{PI, TAU};
 
 macro_rules! pose {
@@ -86,6 +87,8 @@ pose! {
     ring = 0.0,
     /// How far it is from grown up: 1 a kitten of a month, 0 a cat. All the other numbers are those of a cat: see `fitted`.
     young = 0.0,
+    /// How much longer its back is than that of others, and its legs: see `Figure::long` and `Figure::legs`.
+    long = 0.0, lanky = 0.0,
 }
 /// How far the chin is below the middle of the head.
 const CHIN: f32 = 14.4;
@@ -93,17 +96,46 @@ impl Pose {
     pub fn aged(self, young: f32) -> Pose {
         Pose { young, ..self }
     }
+    pub fn built(self, f: Figure) -> Pose {
+        Pose { long: f.long(), lanky: f.legs(), ..self }
+    }
+    /// The same pose with a longer back. Hips and shoulders move apart along it, and take the paws below them along.
+    fn drawn_out(&self) -> Pose {
+        let mut p = *self;
+        if p.long <= 0.0 {
+            return p;
+        }
+        // One that sits up gets taller. One whose chest is down on the floor cannot get any lower.
+        let (x, y) = ((p.chest_x - p.hip_x) * p.long, ((p.chest_y - p.hip_y) * p.long).min(0.0));
+        for v in [&mut p.chest_x, &mut p.head_x, &mut p.fn_x, &mut p.ff_x] {
+            *v += x;
+        }
+        for v in [&mut p.chest_y, &mut p.head_y] {
+            *v += y;
+        }
+        for v in [&mut p.fn_y, &mut p.ff_y] {
+            // Those that stand still do.
+            *v += y * ((-*v - 4.0) / 12.0).clamp(0.0, 1.0);
+        }
+        // Its middle stays where it was.
+        for v in [&mut p.hip_x, &mut p.chest_x, &mut p.head_x, &mut p.fn_x, &mut p.ff_x, &mut p.bn_x, &mut p.bf_x] {
+            *v -= x / 2.0;
+        }
+        // Rolled up it makes a larger ring.
+        p.coil /= 1.0 + 0.5 * p.long;
+        p
+    }
     /// The body of a kitten is that much smaller than its head would have it.
     pub fn small(&self) -> f32 {
         1.0 - 0.36 * self.young
     }
     /// The same pose on the body it really has. The head of a kitten is as large as that of a cat, in these units, and everything below it is small.
     pub fn fitted(&self) -> Pose {
+        let mut p = self.drawn_out();
         if self.young <= 0.0 {
-            return *self;
+            return p;
         }
         let k = self.small();
-        let mut p = *self;
         for v in [
             &mut p.hip_x, &mut p.hip_y, &mut p.hip_r, &mut p.chest_x, &mut p.chest_y, &mut p.chest_r, &mut p.head_x, &mut p.head_z, &mut p.arch, &mut p.fn_x, &mut p.fn_y, &mut p.ff_x, &mut p.ff_y,
             &mut p.bn_x, &mut p.bn_y, &mut p.bf_x, &mut p.bf_y, &mut p.spread, &mut p.hind, &mut p.tail_at, &mut p.ring,

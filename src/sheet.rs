@@ -7,7 +7,7 @@ use crate::diorama::{self, Diorama, Layers, Picture};
 use crate::props;
 use crate::dress::{Outfit, BARE};
 use crate::icons::Icon;
-use crate::life::{Cat, Habits, Mood, Sense};
+use crate::life::{Cat, Habits, Sense};
 use crate::pen::{bx, ink, Align, Box2, Pen, Studio};
 use crate::pose::{pose, Act, Pose};
 use crate::toys::{self, Play, Toy};
@@ -514,6 +514,46 @@ pub fn worn(dir: &str) -> Result<()> {
     })
 }
 
+/// Every figure one can choose, doing this and that.
+pub fn figures(dir: &str) -> Result<()> {
+    let _ = std::fs::create_dir_all(dir);
+    let acts = [Act::Stand, Act::Walk, Act::Run, Act::Sit, Act::Loaf, Act::Sleep, Act::Side, Act::Belly, Act::Eat, Act::Stretch, Act::Groom, Act::Arch, Act::Dangle, Act::Jump, Act::Sphinx, Act::Meerkat];
+    let (w, h) = (170.0, 165.0);
+    for (name, who, young, wear) in [("orange", (0, 1), 0.0, BARE), ("munchkin", (4, 0), 0.0, BARE), ("maine", (6, 0), 0.0, BARE), ("rabbit", (16, 0), 0.0, BARE), ("kitten", (0, 2), 1.0, BARE), ("worn", (0, 0), 0.0, {
+        let mut o = BARE;
+        [0, 4, 7].iter().for_each(|i| o.wear(crate::dress::slot(*i), Some(*i)));
+        o
+    })] {
+        png(&format!("{dir}/figures-{name}.png"), (w * acts.len() as f32) as u32, (h * 8.0) as u32, 1.0, Some(0xe9e9e9), |pen| {
+            for (row, f) in crate::figure::Figure::ALL.into_iter().enumerate() {
+                for (col, act) in acts.into_iter().enumerate() {
+                    let (t, stride) = moment(act);
+                    let look = Look { breed: of(who), pose: of(who).pose(act, t, stride).aged(young).built(f), t, face: if col == 3 { 0.0 } else { 1.0 }, spin: 0.0, shadow: 1.0, behind: false, shape: f.fat().unwrap_or(2.0), mop: 0.0, wear, keep: false };
+                    pen.at(w * (col as f32 + 0.5), h * (row as f32 + 0.85), 1.05 * tall(young), |pen| cat::paint(pen, &look));
+                }
+            }
+        })?;
+    }
+    // And your own cat in all of them, to be shown around.
+    let who = of(crate::config::Config::load().who());
+    let (w, h) = (460.0, 500.0);
+    png(&format!("{dir}/figures-yours.png"), (w * 4.0) as u32, (h * 2.0) as u32, 1.0, Some(0xfdf4e3), |pen| {
+        for (i, f) in crate::figure::Figure::ALL.into_iter().enumerate() {
+            let (x, y) = (w * ((i % 4) as f32 + 0.5), h * (i / 4) as f32);
+            let cat = |act: Act, x: f32, y: f32, k: f32| {
+                let (t, stride) = moment(act);
+                let look = Look { breed: who, pose: who.pose(act, t, stride).built(f), t, face: 1.0, spin: 0.0, shadow: 0.8, behind: false, shape: f.fat().unwrap_or(2.0), mop: 0.0, wear: BARE, keep: false };
+                pen.at(x, y, k, |pen| cat::paint(pen, &look));
+            };
+            pen.text(f.name(true), bx(x - w / 2.0, y + 18.0, w, 44.0), crate::room::FONT, 30.0, 650, Align::Center, ink(0x2b211a));
+            cat(Act::Stand, x, y + 330.0, 2.2);
+            for (j, act) in [Act::Sit, Act::Run, Act::Loaf].into_iter().enumerate() {
+                cat(act, x + (j as f32 - 1.0) * 140.0, y + 470.0, 0.95);
+            }
+        }
+    })
+}
+
 /// Every breed from skinny to round, standing, sitting and held, and turning towards you.
 pub fn fed(dir: &str) -> Result<()> {
     let _ = std::fs::create_dir_all(dir);
@@ -792,7 +832,7 @@ pub fn hiding(dir: &str) -> Result<()> {
         let icons = (0..5).map(|i| Icon::plain(500 + i * 104, 1032, 94, 86)).collect();
         let bar = Island::new(480.0, 1040.0, 1022.0);
         let w = World { left: 0.0, right: 1500.0, top: 0.0, floor: 1022.0, base: 1140.0, bottom: 1140.0, islands: vec![bar], k: 2.0, covered: false, den: None, nest: None, icons };
-        let h = Habits { s: 1.2, home_right: false, mood: Mood::Normal, hunts: false, kind: 0, guests: false, hides: true };
+        let h = Habits { s: 1.2, home_right: false, hunts: false, kind: 0, guests: false, hides: true };
         let mut s = Sense { pointer: (-900.0, 300.0), idle: 0.0, night: false };
         let mut c = Cat::new(&w, &h, 11);
         c.hide(&w, wholly);

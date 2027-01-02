@@ -2,7 +2,8 @@
 //! Kibble is poured while the bag is above the bowl. What belongs into the mix is taken from the belt, and the cucumbers are not. One tin is cut while the
 //! blade is in the green, the other one is pulled open and let go in time. The mackerel is pulled up as soon as it bites, and the salmon leaps into the net.
 //! Whoever is right in the middle gets twice as much, and whoever presses at the wrong moment loses a second.
-//! The first time each of them is easy. Whoever gets all of it finds it harder the next time: quicker, and with less room for the right moment (`Craft`).
+//! The first time each of them is easy. Whoever gets all of it finds it much harder the next time: quicker, and with less room for the right moment (`Craft`).
+//! And so it is within one game: the first portion is easy to get, and each one after it is another matter (`RISES`).
 use crate::life::Dice;
 use crate::pantry::Food;
 
@@ -103,10 +104,16 @@ pub const WARNS: f32 = 0.35;
 /// A caught salmon stays in the net for so long.
 pub const HOLDS: f32 = 0.45;
 /// How hard it gets in the end. It begins with 0.
-pub const HARDEST: u32 = 6;
+pub const HARDEST: u32 = 5;
+/// How quick it is each time, and how large the good place. The largest step is the one after the first time, where everybody notices it. The last ones are
+/// small: there even somebody good gets all of it only now and then, and nobody could do much more.
+const QUICK: [f32; HARDEST as usize + 1] = [0.90, 1.06, 1.16, 1.24, 1.30, 1.35];
+const ROOM: [f32; HARDEST as usize + 1] = [1.18, 0.80, 0.66, 0.57, 0.51, 0.47];
 /// How much quicker it gets with everything that went right, and how much of the good place is left.
 const HURRIES: f32 = 1.05;
 const SHRINKS: f32 = 0.97;
+/// The same with every portion that is done, on top of that, if there is another one to win: two have to be worth more than one.
+const RISES: (f32, f32) = (1.12, 0.78);
 /// How far the bag goes.
 const ENDS: (f32, f32) = (0.10, 0.90);
 
@@ -124,11 +131,6 @@ fn judge(off: f32, wide: f32) -> Hit {
         Hit::Good
     }
 }
-/// How quick it is, and how large the good place, compared with the middle of it all.
-fn pace(hard: u32) -> (f32, f32) {
-    let h = hard.min(HARDEST) as f32 / HARDEST as f32;
-    (0.80 + 0.45 * h, 1.30 - 0.65 * h)
-}
 fn points(hit: Hit) -> u32 {
     match hit {
         Hit::Best => 2,
@@ -144,7 +146,8 @@ impl Qte {
     }
     /// `hard`: from 0 to `HARDEST`.
     pub fn new(food: Food, hard: u32, dice: &mut Dice) -> Qte {
-        let (quick, room) = pace(hard);
+        let h = hard.min(HARDEST) as usize;
+        let (quick, room) = (QUICK[h], ROOM[h]);
         let mut dice = Dice::new(1 + (dice.roll() * 1.0e6) as u64);
         (0..8).for_each(|_| _ = dice.roll());
         let pour = |speed, wide| Game::Pour { bag: ENDS.0, speed, bowl: 0.6, to: 0.6, wide, falls: None, got: 0 };
@@ -156,11 +159,11 @@ impl Qte {
         let (game, all) = match food {
             // Nobody cooks for a kitten.
             Food::Kibble | Food::Milk | Food::Porridge => (pour(0.80 * quick, 0.100 * room), 13.0),
-            Food::Mix => (sort(0.47 * quick, 0.070 * room), 13.0),
-            Food::Pate => (open(0.54 * quick, 0.055 * room), 13.0),
+            Food::Mix => (sort(0.47 * quick, 0.080 * room), 13.0),
+            Food::Pate => (open(0.54 * quick, 0.051 * room), 13.0),
             Food::Tuna => (pull(0.66 * quick, 0.095 * room), 14.0),
-            Food::Mackerel => (bite(0.45 * room.powf(0.9)), 14.5),
-            Food::Salmon => (leap(1.05 * quick.sqrt(), 0.114 * room), 15.0),
+            Food::Mackerel => (bite(0.50 * room.powf(0.79)), 14.5),
+            Food::Salmon => (leap(1.05 * quick.sqrt(), 0.121 * room.powf(1.2)), 15.0),
         };
         Qte { food, game, left: all, all, won: None, full: None, prize: Prize::None, spills: false, pops: vec![], dice }
     }
@@ -191,6 +194,21 @@ impl Qte {
             self.prize = if self.worth() == self.steps().len() as u32 { Prize::Won } else { Prize::Missed };
         }
     }
+    /// There were `had` portions before this. With every new one the next is harder to get.
+    fn rises(&mut self, had: u32) {
+        let n = self.worth();
+        if n <= had || n == self.steps().len() as u32 {
+            return;
+        }
+        let (quicker, less) = (RISES.0.powi((n - had) as i32), RISES.1.powi((n - had) as i32));
+        match &mut self.game {
+            Game::Pour { speed, wide, .. } | Game::Open { speed, wide, .. } | Game::Sort { speed, wide, .. } | Game::Pull { speed, wide, .. } | Game::Leap { speed, wide, .. } => {
+                *speed *= quicker;
+                *wide *= less;
+            }
+            Game::Bite { wide, .. } => *wide *= less,
+        }
+    }
     fn pop(&mut self, x: f32, hit: Hit) {
         self.pops.push(Pop { x, hit, age: 0.0 });
         if hit == Hit::Miss {
@@ -216,6 +234,7 @@ impl Qte {
             return;
         }
         self.left -= dt;
+        let had = self.worth();
         let mut news = None;
         let mut falling = false;
         let most = steps(self.food).last().copied().unwrap_or(1);
@@ -327,6 +346,7 @@ impl Qte {
         if let Some((x, hit)) = news {
             self.pop(x, hit);
         }
+        self.rises(had);
         if self.worth() == self.steps().len() as u32 {
             self.full = Some(0.0);
         } else if self.left <= 0.0 && !falling {
@@ -339,6 +359,7 @@ impl Qte {
         if self.over() || self.full.is_some() || self.left <= 0.0 {
             return;
         }
+        let had = self.worth();
         let dice = &mut self.dice;
         let (x, hit) = match &mut self.game {
             Game::Pour { bag, bowl, wide, falls, .. } => {
@@ -401,6 +422,7 @@ impl Qte {
             }
         };
         self.pop(x, hit);
+        self.rises(had);
         if self.worth() == self.steps().len() as u32 {
             self.full = Some(0.0);
         }
@@ -560,6 +582,10 @@ mod tests {
     fn yields(food: Food, hard: u32, (late, sloppy): (f32, f32)) -> f32 {
         (0..200).map(|s| plays(food, hard, s, late, sloppy, false).0).sum::<u32>() as f32 / 200.0 / steps(food).len() as f32
     }
+    /// How often somebody gets that many portions or more.
+    fn gets(food: Food, hard: u32, (late, sloppy): (f32, f32), many: u32) -> f32 {
+        (0..400).filter(|s| plays(food, hard, *s, late, sloppy, false).0 >= many).count() as f32 / 400.0
+    }
     /// What somebody gets who cooks it over and over, while it gets harder and easier: on average, and how hard it is then.
     fn settles(food: Food, (late, sloppy): (f32, f32)) -> (f32, f32) {
         let (mut all, mut hard, mut c) = (0, 0, crate::pantry::Craft::default());
@@ -581,10 +607,12 @@ mod tests {
                 let all: Vec<f32> = (0..=HARDEST).map(|h| yields(f, h, who)).collect();
                 let (much, hard) = settles(f, who);
                 println!("{name} {f:?}: {all:.2?}, settles at {much:.2}, {hard:.1} hard");
+                let parts = |h| (1..=steps(f).len() as u32).map(|n| format!("{:.0}", gets(f, h, who, n) * 100.0)).collect::<Vec<_>>().join("/");
+                println!("    one, two, three portions in %: {}", (0..=HARDEST).map(parts).collect::<Vec<_>>().join("  "));
             }
         }
     }
-    /// The first time is easy for everybody. Then it gets harder step by step, and in the end an ordinary one gets about half of it, and somebody good still nearly all.
+    /// The first time is easy for everybody. Then it gets harder step by step, and in the end an ordinary one gets little of it, and somebody good still more than half.
     #[test]
     fn it_begins_easily_and_gets_harder() {
         let mut wrong = vec![];
@@ -595,13 +623,30 @@ mod tests {
             let steps = |all: &[f32]| all.windows(2).all(|y| y[1] < y[0] + 0.03);
             let secs = (0..=HARDEST).map(|h| (0..200).map(|s| plays(f, h, s, FAIR.0, FAIR.1, false).1).sum::<f32>() / 200.0);
             println!("{f:?}: good {good:.2?} fair {fair:.2?} slow {slow:.2?}, {:.1?} s", secs.clone().collect::<Vec<_>>());
-            let first = good[0] > 0.93 && fair[0] > 0.9 && slow[0] > 0.35;
-            let last = good[end] > 0.88 && (0.1..0.7).contains(&fair[end]);
+            let first = good[0] > 0.93 && fair[0] > 0.7 && slow[0] > 0.35;
+            let last = (0.5..0.85).contains(&good[end]) && (0.04..0.45).contains(&fair[end]);
             if !(first && last && steps(&good) && steps(&fair) && steps(&slow) && fair[end] < fair[0] - 0.3 && secs.clone().all(|s| (4.0..14.5).contains(&s))) {
                 wrong.push(f);
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+    /// Whoever has just got all of it notices that it is harder now, and that the second portion is another matter than the first.
+    #[test]
+    fn the_next_one_is_much_harder_than_the_last() {
+        for f in Food::ALL {
+            let most = steps(f).len() as u32;
+            let all: Vec<f32> = (0..=HARDEST).map(|h| [GOOD, FAIR].map(|who| gets(f, h, who, most)).iter().sum::<f32>() / 2.0).collect();
+            println!("{f:?} all of it {all:.2?}");
+            assert!(all[1] < all[0] - 0.08 && all[2] < all[0] - 0.24 && all[3] < all[0] - 0.33 && all[end()] < 0.5, "{f:?} {all:.2?}");
+            for (h, n) in (1..=HARDEST).flat_map(|h| (1..most).map(move |n| (h, n))) {
+                let (one, two) = (gets(f, h, FAIR, n), gets(f, h, FAIR, n + 1));
+                assert!(two < 0.8 * one, "{f:?} {h} {n}: {one} {two}");
+            }
+        }
+    }
+    fn end() -> usize {
+        HARDEST as usize
     }
     #[test]
     fn the_better_the_harder() {
@@ -658,7 +703,7 @@ mod tests {
         assert_eq!(q.got(), 2);
         // It counts when it is down, and one cannot pour twice at once.
         let mut q = Qte::new(Food::Kibble, 0, &mut Dice::new(3));
-        for (off, got) in [(0.0, 2), (0.09, 3), (0.2, 3)] {
+        for (off, got) in [(0.0, 2), (0.08, 3), (0.2, 3)] {
             let Game::Pour { bag, bowl, to, .. } = &mut q.game else { panic!() };
             (*bowl, *bag) = (*to, *to - off);
             let was = q.got();

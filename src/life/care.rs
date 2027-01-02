@@ -128,7 +128,7 @@ const EXHAUSTED: f32 = 0.95;
 impl Cat {
     /// `REACH`, and a kitten has a shorter neck.
     fn reach(&self) -> f32 {
-        let eats = pose(Act::Eat, 0.0, 0.0).aged(self.diary.young());
+        let eats = pose(Act::Eat, 0.0, 0.0).aged(self.diary.young()).built(self.figure);
         REACH - eats.head_x + eats.fitted().head_x
     }
     fn build(&self) -> Build {
@@ -136,7 +136,19 @@ impl Cat {
         let pace = (born.0 * aged.0, born.1 * aged.1);
         // Large and bare breeds need more than they eat, plump and old cats less, and a kitten puts a lot of it into growing.
         let burns = 1.0 - 0.15 * self.mind.nature.lazy + HEARTY * (pace.0 - 1.0) + GROWS * self.diary.young();
-        Build { burns, hair: self.care.hair, pace }
+        Build { burns, hair: self.care.hair, pace, set: self.figure.fat().is_some() }
+    }
+    /// How fat it looks: as you want it, or as it is.
+    pub fn looks(&self) -> f32 {
+        self.figure.fat().unwrap_or_else(|| self.needs.looks())
+    }
+    /// The same without a full belly.
+    pub fn fat(&self) -> f32 {
+        self.figure.fat().unwrap_or(self.needs.shape)
+    }
+    /// How much faster or slower it is for its weight. A figure of your choice weighs nothing.
+    pub fn nimble(&self) -> f32 {
+        if self.figure.fat().is_some() { 1.0 } else { self.needs.nimble() }
     }
     /// All that pulls at it right now.
     pub fn feels(&self) -> Feel {
@@ -320,7 +332,7 @@ impl Cat {
         c.since = if c.due.is_some() { c.since + dt } else { 0.0 };
         c.asking = c.asking.map(|(w, t)| (w, t - dt)).filter(|a| a.1 > 0.0);
         self.mind.bond.live(dt, self.needs.starving());
-        if wild && self.needs.shape > 2.0 {
+        if wild && self.needs.shape > 2.0 && self.figure.fat().is_none() {
             // All of that has to be carried.
             self.temper.tire(dt / 75.0 * 0.4 * (self.needs.shape - 2.0));
         }
@@ -615,7 +627,7 @@ impl Cat {
                 self.itch = self.itch.min(12.0);
                 self.mind.whims.soothe(0.25);
                 // One small bowl is not a full belly: it may well want another, and does not lie down on that.
-                self.scene(if all && self.needs.hunger() < SNACK { skits::SATED } else { skits::LEAVES }, 1.0);
+                self.scene(if all && self.needs.hunger() < SNACK { skits::SATED } else { skits::LEAVES });
                 self.care.you = 4.0;
                 // It liked it. Or better still: that was enough.
                 self.says = Some((if self.needs.hunger() < HUNGRY { words::FED } else { words::TASTY }, -0.3));
@@ -624,7 +636,7 @@ impl Cat {
                 if self.care.came > 0.4 {
                     self.earn(Deed::Water, 1.0);
                 }
-                self.scene(skits::SOAKED, 1.0);
+                self.scene(skits::SOAKED);
                 if self.needs.thirst() < THIRSTY {
                     self.care.you = 4.0;
                     self.says = Some((words::QUENCHED, -0.3));
@@ -741,7 +753,7 @@ impl Cat {
         (self.care.due, self.care.since) = (None, 0.0);
         if self.ball.is_none() && self.guest.is_none() {
             (self.care.you, self.care.shows) = (9.0, 9.0);
-            self.scene(skits::BRINGS, 1.0);
+            self.scene(skits::BRINGS);
             self.says = Some((words::COIN, 0.0));
         }
     }
@@ -788,12 +800,7 @@ impl Cat {
             return true;
         }
         // When you do not look it sleeps all the same.
-        let bed = match h.mood {
-            Mood::Calm => 0.85,
-            Mood::Normal => 1.0,
-            Mood::Lively => 1.12,
-        } * TO_BED;
-        let bed = f.weigh(Wish::Sleep) > bed && (!matches!(wish, Wish::Play | Wish::Company) || f.sleepy > EXHAUSTED);
+        let bed = f.weigh(Wish::Sleep) > TO_BED && (!matches!(wish, Wish::Play | Wish::Company) || f.sleepy > EXHAUSTED);
         if bed && self.awake() && !self.low && !self.temper.moody() {
             if self.out(w, h) && !room {
                 // Those who adore you sleep where your hand is.
@@ -805,7 +812,7 @@ impl Cat {
                 }
                 return true;
             }
-            self.scene(skits::BED, 1.0);
+            self.scene(skits::BED);
             return true;
         }
         if much < 0.35 || !self.awake() || !here {
@@ -828,7 +835,7 @@ impl Cat {
     /// Another scene in place of the one it has, but it still goes where it was going.
     fn scene_after(&mut self, of: &[Skit]) {
         let trip = self.trip;
-        self.scene(of, 1.0);
+        self.scene(of);
         self.trip = trip;
     }
     /// It cannot say it, so it looks at you, and calls.
@@ -839,10 +846,10 @@ impl Cat {
         if self.care.vain > 3 {
             // You will not do it, then. It sleeps, and tries again later.
             (self.care.vain, self.care.asks) = (0, GIVES_UP);
-            return self.scene(skits::GIVES_UP, 1.0);
+            return self.scene(skits::GIVES_UP);
         }
         (self.care.asking, self.care.you) = (Some((w, 11.0)), 11.0);
-        self.scene(skits::BEGS, 1.0);
+        self.scene(skits::BEGS);
         self.urge = Some(Urge::Beg(w));
     }
     /// The picture that takes turns with what it calls: what it asks you for, or else the food or the water that it lacks.
@@ -942,7 +949,7 @@ mod tests {
     use super::*;
     use crate::world::sample;
 
-    const H: Habits = Habits { s: 0.5, home_right: true, mood: Mood::Normal, hunts: false, kind: 1, guests: false, hides: false };
+    const H: Habits = Habits { s: 0.5, home_right: true, hunts: false, kind: 1, guests: false, hides: false };
     const HERE: Sense = Sense { pointer: (-900.0, -900.0), idle: 1.0, night: false };
 
     fn cat(seed: u64) -> (Cat, World) {

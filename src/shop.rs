@@ -8,6 +8,7 @@ use crate::diorama;
 use crate::dress::{self, Outfit, MANY, THINGS};
 use crate::faces::{self, Area, RIM};
 use crate::layer::Layer;
+use crate::figure::Figure;
 use crate::pen::{bx, ink, Align, Box2, Ink, Pen, Studio};
 use crate::pose::Act;
 use crate::room::{Colours, DARK, FONT, ICONS, LIGHT, YARN};
@@ -95,6 +96,7 @@ pub struct Now {
     pub vi: bool,
     pub who: Who,
     pub shape: f32,
+    pub figure: Figure,
     pub mop: f32,
     pub young: f32,
     pub wear: Outfit,
@@ -572,7 +574,7 @@ impl Shop {
         let mut seized = ([false; MANY], Yours::default());
         (seized.0[dress::of(0).nth(5).unwrap()], seized.0[dress::of(0).nth(7).unwrap()]) = (true, true);
         seized.1.take(Slot::Tree, 3);
-        let now = Now { vi: true, who: (0, 4), shape: 1.0, mop: 0.0, young: 0.0, wear, coins: 28, things, yours, seized, decor, room: true };
+        let now = Now { vi: true, who: (0, 4), shape: 1.0, figure: Figure::Free, mop: 0.0, young: 0.0, wear, coins: 28, things, yours, seized, decor, room: true };
         let house = |s: Slot, i| Some(Ware::House(s, i));
         let first = |shelf: usize, n: usize| stock(shelf).get(n).copied();
         let some = [
@@ -637,7 +639,7 @@ fn put(pen: &Pen, all: &Pictures, now: &Now, w: Ware, r: Box2) {
 /// The cat with this on, turned like this.
 fn model(pen: &Pen, now: &Now, wear: Outfit, (face, spin): (f32, f32), keep: bool, (x, y, k): (f32, f32, f32)) {
     pen.at(x, y, k, |pen| {
-        cat::paint(pen, &Look { breed: of(now.who), pose: of(now.who).pose(Act::Sit, 0.0, 0.0).aged(now.young), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: now.shape, mop: now.mop, wear, keep })
+        cat::paint(pen, &Look { breed: of(now.who), pose: of(now.who).pose(Act::Sit, 0.0, 0.0).aged(now.young).built(now.figure), t: 0.0, face, spin, shadow: 0.7, behind: false, shape: now.shape, mop: now.mop, wear, keep })
     });
 }
 /// What it has on its back can only be seen from the side.
@@ -881,7 +883,7 @@ mod tests {
     use crate::world::sample;
 
     fn now(coins: u32) -> Now {
-        Now { vi: true, who: (0, 0), shape: 1.0, mop: 0.0, young: 0.0, wear: dress::BARE, coins, things: std::array::from_fn(|i| THINGS[i].price == 0), yours: Yours::default(), seized: ([false; MANY], Yours::default()), decor: Decor::default(), room: true }
+        Now { vi: true, who: (0, 0), shape: 1.0, figure: Figure::Free, mop: 0.0, young: 0.0, wear: dress::BARE, coins, things: std::array::from_fn(|i| THINGS[i].price == 0), yours: Yours::default(), seized: ([false; MANY], Yours::default()), decor: Decor::default(), room: true }
     }
     fn shop() -> Shop {
         let mut s = Shop::new(&Studio::new().unwrap(), w!("Static")).unwrap();
